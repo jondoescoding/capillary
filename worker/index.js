@@ -254,12 +254,29 @@ async function proxyAuth(request, env, url, log) {
   return new Response(request.method === "HEAD" ? null : res.body, { status: res.status, headers: out });
 }
 
+/**
+ * Runs the queries. For up to a minute after a deploy, this new code can meet a database object that still runs the
+ * old code and has not added the new columns. Then they are added from here, and the queries run once more.
+ */
+async function run(env, queries, log) {
+  try {
+    return await store(env).run(queries);
+  } catch (e) {
+    if (!/no (such column|column named)/.test(String(e?.message))) throw e;
+    log.upgraded = true;
+    for (const { sql } of call({ step: "schema" }).queries) {
+      await store(env).run([{ sql, args: [] }]).catch((x) => { if (!/duplicate column/.test(String(x?.message))) throw x; });
+    }
+    return store(env).run(queries);
+  }
+}
+
 const spareKey = (url, name) => new Request(`${url.origin}/_spare/${name}`);
 
 /** Asks the database. A short link still opens from its spare copy when the database does not answer; that visit is not counted. */
 async function results(action, env, ctx, url, log) {
   try {
-    const cells = await store(env).run(action.queries);
+    const cells = await run(env, action.queries, log);
     if (action.spare && cells[0]) {
       ctx.waitUntil(caches.default.put(spareKey(url, action.spare), new Response(cells[0], { headers: { "cache-control": "max-age=86400" } })).catch(() => {}));
     }

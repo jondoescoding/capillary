@@ -1,5 +1,7 @@
 // Browser tests against a local server: ./tests/dev.sh in one terminal, then node tests/browser.mjs [chromium|webkit]
 import { execFileSync } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
+import { readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import * as pw from "playwright-core";
 import jsQR from "jsqr";
@@ -215,7 +217,7 @@ const tests = {
   async "names can be read to their end"() {
     const cut = (p, list) => p.locator(list).evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
     seed("normal");
-    const p = await page(390);
+    const p = await page(375);
     await visit(p, "/dashboard");
     assert.deepEqual(await cut(p, ".lists .what"), []);
     seed("worst");
@@ -250,6 +252,17 @@ const tests = {
     await p.getByRole("button", { name: "Show all 240" }).click();
     assert.equal(await p.locator(".link").count(), 240);
     assert.equal((await open("/note")).headers.get("location"), "https://xn--r8jz45g.jp/%E6%97%A5%E6%9C%AC%E8%AA%9E/%E3%83%91%E3%82%B9");
+    seed("normal");
+  },
+  async "a database without the new columns gets them, and no visit is lost"() {
+    const dir = new URL("../target/state/v3/do/capillary-Store/", import.meta.url).pathname;
+    const db = new DatabaseSync(dir + readdirSync(dir).find((f) => /^[0-9a-f]{64}\.sqlite$/.test(f)));
+    db.exec("PRAGMA busy_timeout=5000; ALTER TABLE clicks DROP COLUMN medium; ALTER TABLE clicks DROP COLUMN system_version");
+    const count = async () => (await api("stats?range=24h&link=artery&bots=1")).body;
+    db.close();
+    const r = await open("/artery?utm_medium=upgrade-test");
+    assert.equal(r.status, 302);
+    assert.equal((await count()).medium.find((m) => m.name === "upgrade-test")?.visits, 1);
     seed("normal");
   },
   async "hostile requests are refused"() {

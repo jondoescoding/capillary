@@ -161,7 +161,7 @@ body:has(.over) { overflow: hidden; }
 
 @media (max-width: 820px) {
   .solid, .line, .plain, .check { min-height: 44px; }
-  .lists .row { grid-template-columns: minmax(0, 1fr) clamp(40px, 18vw, 160px) minmax(48px, auto); gap: 12px; }
+  .lists .row { grid-template-columns: minmax(0, 1fr) clamp(40px, 12vw, 160px) minmax(48px, auto); gap: 12px; }
   .lists { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .stats:not(.waiting) .lists ul { min-height: 72px; }
   .value { font-size: clamp(24px, 8.4vw, 44px); }
