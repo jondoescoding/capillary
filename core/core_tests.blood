@@ -92,3 +92,8 @@ test "qr sizes" {
     long.push("a")
     assert qr(long).is_none()
 }
+
+test "query values are encoded" {
+    assert url_encode("/dashboard/links/a b") == "%2Fdashboard%2Flinks%2Fa%20b"
+    assert url_encode("A-z_0.9~?&") == "A-z_0.9~%3F%26" && url_encode("") == ""
+}

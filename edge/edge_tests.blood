@@ -117,3 +117,19 @@ test "spans end with the step that holds now" {
     }
     assert span_of("5m", now, 0).is_none()
 }
+
+test "with jons-auth, the dashboard sends a signed-out reader to sign in" {
+    let a = ask("GET", "/dashboard/links?x=1")
+    a.auth = true
+    let sent = handle(a)
+    assert sent.status == 302u32 && sent.location == "/auth-ui/login?next=%2Fdashboard%2Flinks%3Fx%3D1"
+    // The API still answers 401 so the page can tell, and the login proxy path is the Worker's.
+    assert handle(a).event == "login"
+    let signed = ask("GET", "/dashboard")
+    signed.auth = true
+    signed.signed_in = true
+    assert handle(signed).kind == "text/html; charset=utf-8"
+    // Without jons-auth, the door is the page itself.
+    assert handle(ask("GET", "/dashboard")).kind == "text/html; charset=utf-8"
+    assert handle(ask("GET", "/api/links")).status == 401u32
+}

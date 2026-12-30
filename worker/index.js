@@ -6,6 +6,10 @@ import build from "../dist/build.js";
 
 const DAY = 86400_000;
 const SESSION = 30 * DAY;
+// How long a checked sign-in is kept, and the paths that belong to jons-auth.
+const AUTH_CHECK_MS = 60_000;
+const AUTH_PREFIXES = ["/api/auth/", "/auth-ui/"];
+const sessionCache = new Map();
 const BODY_MAX = 16 * 1024;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -83,15 +87,48 @@ function cookie(value, url, seconds) {
   return `capillary=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${seconds}${secure}`;
 }
 
+/// The jons-auth cookies a request carries: `jons.*` here, `__Secure-jons.*` in production.
+function authCookies(cookie) {
+  return (cookie ?? "").split(";").map((p) => p.trim()).filter((p) => p.startsWith("jons.") || p.startsWith("__Secure-jons.")).join("; ");
+}
+
+/// Asks jons-auth if a session cookie is live. Like jons-auth's own gate, the answer is kept for a minute
+/// for each token. A refreshed cookie from jons-auth goes back to the browser.
+async function jonsSession(request, env) {
+  const cookie = authCookies(request.headers.get("cookie"));
+  const [, token] = /(?:^|;\s*)(?:__Secure-)?jons\.session_token=([^;]+)/.exec(cookie) ?? [];
+  if (!token) return { ok: false, setCookie: [] };
+  const hit = sessionCache.get(token);
+  if (hit && hit.until > Date.now()) return { ok: true, setCookie: [] };
+  try {
+    const res = await fetch(`${env.AUTH_URL.replace(/\/+$/, "")}/api/auth/get-session`, { headers: { cookie, accept: "application/json" } });
+    if (!res.ok) return { ok: false, setCookie: [] };
+    const body = await res.json();
+    if (!body?.user) {
+      sessionCache.delete(token);
+      return { ok: false, setCookie: [] };
+    }
+    sessionCache.set(token, { until: Date.now() + AUTH_CHECK_MS });
+    if (sessionCache.size > 500) sessionCache.delete(sessionCache.keys().next().value);
+    return { ok: true, setCookie: res.headers.getSetCookie() };
+  } catch (e) {
+    return { ok: false, setCookie: [] };
+  }
+}
+
 async function signedIn(request, env, now) {
   const bearer = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "");
   if (bearer) {
     const ok = await same(env, bearer[1], env.SITE_TOKEN);
-    return { signed_in: ok, by_token: ok };
+    return { signed_in: ok, by_token: ok, setCookie: [] };
+  }
+  if (env.AUTH_URL) {
+    const session = await jonsSession(request, env);
+    return { signed_in: session.ok, by_token: false, setCookie: session.setCookie };
   }
   const [, until, mark] = /(?:^|; )capillary=(\d+)\.([0-9a-f]{64})/.exec(request.headers.get("cookie") ?? "") ?? [];
   const ok = !!until && Number(until) > now && await same(env, mark, await sign(env, `session:${until}`));
-  return { signed_in: ok, by_token: false };
+  return { signed_in: ok, by_token: false, setCookie: [] };
 }
 
 /** Minutes east of UTC at a place, such as -300 for America/Jamaica. */
@@ -110,7 +147,7 @@ function minutesEast(zone, now) {
 async function describe(request, env, url, now) {
   const h = request.headers;
   const closed = url.pathname.startsWith("/api/") || url.pathname.startsWith("/dashboard");
-  const who = closed ? await signedIn(request, env, now) : { signed_in: false, by_token: false };
+  const who = closed ? await signedIn(request, env, now) : { signed_in: false, by_token: false, setCookie: [] };
   const agent = h.get("user-agent") ?? "";
   const day = Math.floor(now / DAY);
   let body = "";
@@ -119,7 +156,7 @@ async function describe(request, env, url, now) {
     if (raw.byteLength > BODY_MAX) return null;
     body = dec.decode(raw);
   }
-  return {
+  const ask = {
     method: request.method,
     path: url.pathname,
     query: url.search.slice(1),
@@ -140,7 +177,9 @@ async function describe(request, env, url, now) {
     body,
     build,
     home: env.HOME_URL ?? "",
+    auth: Boolean(env.AUTH_URL),
   };
+  return { ask, setCookie: who.setCookie };
 }
 
 // ── Sign in and out ──────────────────────────────────────────────────────────
@@ -184,6 +223,31 @@ function respond(action, method) {
   return new Response(bare ? null : action.body, { status: action.status, headers });
 }
 
+/** Passes a jons-auth request on from this site's own address, so sign-in runs on this origin. */
+async function proxyAuth(request, env, url, log) {
+  const target = new URL(url.pathname + url.search, env.AUTH_URL);
+  const headers = new Headers();
+  for (const name of ["cookie", "origin", "content-type", "user-agent", "accept", "referer"]) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  const ip = request.headers.get("cf-connecting-ip");
+  if (ip) headers.set("x-forwarded-for", ip);
+  // jons-auth's sign-out asks for an Origin, which browsers send with a form but not with a link.
+  if (url.pathname === "/auth-ui/logout" && !headers.has("origin")) headers.set("origin", url.origin);
+  const hasBody = request.method !== "GET" && request.method !== "HEAD";
+  const res = await fetch(target, { method: request.method, headers, body: hasBody ? await request.arrayBuffer() : null, redirect: "manual" });
+  const out = new Headers();
+  for (const [name, value] of res.headers) {
+    if (!["set-cookie", "content-encoding", "content-length", "transfer-encoding", "connection"].includes(name)) out.set(name, value);
+  }
+  for (const cookie of res.headers.getSetCookie()) out.append("set-cookie", cookie);
+  // A sign-in, sign-out or change of passkey can change what a cookie means.
+  sessionCache.clear();
+  log.event = "auth";
+  return new Response(request.method === "HEAD" ? null : res.body, { status: res.status, headers: out });
+}
+
 const spareKey = (url, name) => new Request(`${url.origin}/_spare/${name}`);
 
 /** Asks the database. A short link still opens from its spare copy when the database does not answer; that visit is not counted. */
@@ -208,22 +272,28 @@ async function serve(request, env, ctx, url, now, log) {
     log.event = "no_token";
     return new Response("Set SITE_TOKEN to 16 or more characters: npx wrangler secret put SITE_TOKEN\n", { status: 503 });
   }
-  if (url.pathname === "/api/login" || url.pathname === "/api/logout") {
+  if (env.AUTH_URL && AUTH_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) {
+    return proxyAuth(request, env, url, log);
+  }
+  if (!env.AUTH_URL && (url.pathname === "/api/login" || url.pathname === "/api/logout")) {
     log.event = url.pathname.slice(5);
     return session(request, env, url, now);
   }
-  const ask = await describe(request, env, url, now);
-  if (!ask) {
+  const described = await describe(request, env, url, now);
+  if (!described) {
     log.event = "too_big";
     return problem(413, "That is too much to send.");
   }
+  const ask = described.ask;
   let action = call({ step: "handle", ask });
   if (action.queries.length > 0) {
     log.event = action.event;
     action = call({ step: "answer", ask, results: await results(action, env, ctx, url, log) });
   }
   log.event = action.event;
-  return respond(action, request.method);
+  const response = respond(action, request.method);
+  for (const cookie of described.setCookie) response.headers.append("set-cookie", cookie);
+  return response;
 }
 
 export default {

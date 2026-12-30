@@ -7,6 +7,8 @@ pub struct Props {
     /// The short link site, such as `go.example.com`.
     pub host: str = ""
     pub signed_in: bool = false
+    /// Sign-in is done by another site, through /auth-ui/.
+    pub auth: bool = false
 }
 
 @derive(Eq, Show, Default, web.Wire)
@@ -74,6 +76,7 @@ pub struct State {
     pub route: Route = .Overview
     pub host: str = ""
     pub signed_in: bool = false
+    pub auth: bool = false
     pub links: web.Query<core.LinkList> = web.Query.idle<core.LinkList, web.NetError>()
     pub stats: web.Query<core.Stats> = web.Query.idle<core.Stats, web.NetError>()
     pub range: str = "30d"

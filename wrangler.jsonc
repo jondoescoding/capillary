@@ -8,6 +8,6 @@
   "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }],
   "observability": { "enabled": true },
-  // HOME_URL and LOCATION are set with --var once, or in the Cloudflare dashboard. See the README.
+  // HOME_URL, LOCATION and AUTH_URL are set with --var once, or in the Cloudflare dashboard. See the README.
   "keep_vars": true
 }

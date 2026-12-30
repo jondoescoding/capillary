@@ -54,7 +54,14 @@ priv fn draw_header(s: State, mut v: web.View<Msg>) {
             }
         }
         v.button("new", "New link", .New, class: "solid")
-        v.button("out", "Sign out", .SignOut, class: "plain out", disabled: s.work != Work.None)
+        if s.auth {
+            v.link("/auth-ui/logout", class: "plain out", label: "Sign out") { v =>
+                v.attr("data-native", "")
+                v.text("Sign out")
+            }
+        } else {
+            v.button("out", "Sign out", .SignOut, class: "plain out", disabled: s.work != Work.None)
+        }
     }
 }
 
@@ -78,6 +85,13 @@ priv fn draw_sign_in(s: State, mut v: web.View<Msg>) {
         v.div(class: "brand big") { v =>
             draw_mark(mut v)
             v.h1 { v => v.text("Capillary") }
+        }
+        if s.auth {
+            v.link("/auth-ui/login?next=${route_path(s.route)}", class: "solid", label: "Sign in") { v =>
+                v.attr("data-native", "")
+                v.text("Sign in")
+            }
+            return
         }
         v.form("signin", "/api/login", { move f => .SignIn(move f) }) { v =>
             v.label { v =>

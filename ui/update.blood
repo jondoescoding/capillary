@@ -6,7 +6,7 @@ pub fn app() -> web.App<State, Msg, Props> {
 }
 
 pub fn init(move p: Props) -> State {
-    State { route: route_of(p.path), host: move p.host, signed_in: p.signed_in }
+    State { route: route_of(p.path), host: move p.host, signed_in: p.signed_in, auth: p.auth }
 }
 
 pub fn on_mount(mut s: State, _env: web.Env, mut c: web.Cmds<Msg>) { load(mut s, mut c) }

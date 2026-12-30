@@ -14,6 +14,17 @@ const links = worst
      ...Array.from({ length: 237 }, (_, i) => [`bulk-${i}`, `https://example.com/${i}`, ""])]
   : [["artery", "https://github.com/jondoescoding/artery", "January post"], ["prompts", "https://www.thepromptbank.xyz/prompts", ""], ["yt", "https://www.youtube.com/@jondoescoding", "Channel"],
      ["ice-cream", "https://www.thepromptbank.xyz/prompts/ice-cream-shoot", "Pin test"], ["site", "https://jondoescoding.com", ""], ["launch", "https://example.com/launch", ""]];
+db.exec(`CREATE TABLE IF NOT EXISTS links (
+  id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, url TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL, expires INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0,
+  pass_tags INTEGER NOT NULL DEFAULT 0, visits INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS clicks (
+  ts INTEGER NOT NULL, n TEXT NOT NULL, link_id INTEGER NOT NULL, visitor TEXT NOT NULL, bot INTEGER NOT NULL,
+  source TEXT NOT NULL, campaign TEXT NOT NULL, content TEXT NOT NULL, referrer TEXT NOT NULL,
+  country TEXT NOT NULL, city TEXT NOT NULL, device TEXT NOT NULL, browser TEXT NOT NULL, system TEXT NOT NULL,
+  PRIMARY KEY (ts, n)
+) WITHOUT ROWID;`);
 db.exec("BEGIN; DELETE FROM clicks; DELETE FROM links");
 const addLink = db.prepare("INSERT INTO links(id,slug,url,note,created,expires,paused,visits) VALUES(?,?,?,?,?,?,?,0)");
 links.forEach(([slug, url, note], i) => addLink.run(i + 1, slug, url, note, now - i * 9 * day - 1000, slug === "launch" ? now - day : 0, slug === "ice-cream" || slug === "a" ? 1 : 0));

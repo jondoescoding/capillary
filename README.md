@@ -28,7 +28,7 @@ cd capillary
 npm install
 npx wrangler login
 npx wrangler deploy
-npx wrangler secret put SITE_TOKEN   # 16 or more characters; this is your password
+npx wrangler secret put SITE_TOKEN   # 16 or more characters; the dashboard asks for it, and it is the API token
 ```
 
 Open the address that `deploy` prints, with `/dashboard` at the end. A brand-new address can answer with errors for its first minute.
@@ -50,6 +50,18 @@ npx wrangler deploy --domain go.example.com --var HOME_URL:https://example.com -
 | `--domain` | A name on a domain that Cloudflare already manages |
 | `HOME_URL` | Where the bare domain goes. Empty opens the dashboard |
 | `LOCATION` | Where the database lives: `wnam`, `enam`, `sam`, `weur`, `eeur`, `apac`, `oc`, `afr` or `me`. It counts only before the first use |
+
+### Sign in with jons-auth
+
+By default the dashboard asks for `SITE_TOKEN`. To use the same sign-in as your other apps on `*.jondoescoding.com`, deploy with the address of a [jons-auth](https://github.com/jondoescoding/jons-auth) service:
+
+```sh
+npx wrangler deploy --var AUTH_URL:https://auth.jondoescoding.com
+```
+
+Then add this site's address, such as `https://go.jondoescoding.com`, to `AUTH_APP_ORIGINS` on jons-auth and deploy it again. Visitors sign in on this site's own `/auth-ui/login`, with the passcode or Face ID that jons-auth knows. The session cookie is shared by every app on the parent domain. `SITE_TOKEN` is still the token for the API.
+
+The dashboard keeps its own colours. The sign-in pages are jons-auth's.
 
 ### What the free plan holds
 
@@ -114,6 +126,8 @@ echo SITE_TOKEN=local-token-for-tests-0001 > .dev.vars
 ./tests/dev.sh                   # http://127.0.0.1:8799, always starts empty
 npm run test:browser             # needs Chromium; BROWSER=/path/to/chromium if it is not in /usr/bin
 ```
+
+To test sign-in against a real jons-auth, run it on `:4401` with `AUTH_BASE_URL=http://127.0.0.1:4401`, `AUTH_APP_ORIGINS=http://127.0.0.1:8797`, `OWNER_EMAIL=owner@test.local` and `OWNER_PASSWORD=testpass1`, then run `./tests/dev-auth.sh` on `:8797` and `node tests/auth.mjs`.
 
 Commit `dist/` with the code it comes from.
 

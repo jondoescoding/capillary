@@ -100,3 +100,21 @@ pub fn with_query(url: str, query: str) -> str {
     let join = if !base.contains("?") { "?" } else if base.ends_with("?") || base.ends_with("&") { "" } else { "&" }
     "$base$join$query$rest"
 }
+
+/// Percent-encodes a value for a URL query. Letters, digits and `-._~` stay as they are.
+pub fn url_encode(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_' || b == '~'
+        if plain { out.push(s[i..i + 1u64]) } else {
+            let hi = (b >> 4u8).to_u64()
+            let lo = (b & 15u8).to_u64()
+            let digits = "0123456789ABCDEF"
+            out.push("%")
+            out.push(digits[hi..hi + 1u64])
+            out.push(digits[lo..lo + 1u64])
+        }
+    }
+    out
+}

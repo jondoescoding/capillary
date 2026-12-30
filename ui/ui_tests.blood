@@ -37,7 +37,12 @@ test "a signed-out reader sees only the door" {
     let s = init(Props { path: "/dashboard/links", host: "go.example.com" })
     assert html(s).contains("Site token") && !html(s).contains("New link")
     s.signed_in = true
-    assert html(s).contains("New link")
+    assert html(s).contains("New link") && !html(s).contains("Site token")
+    assert html(init(Props { path: "/dashboard" })).contains("/api/login")
+    let external = init(Props { path: "/dashboard/links/artery", host: "go.example.com", signed_in: true, auth: true })
+    assert html(external).contains("/auth-ui/logout") && !html(external).contains("/api/logout")
+    let out = init(Props { path: "/dashboard", host: "go.example.com", auth: true })
+    assert html(out).contains("/auth-ui/login?next=/dashboard") && !html(out).contains("Site token")
 }
 
 test "the form is checked before anything is sent" {

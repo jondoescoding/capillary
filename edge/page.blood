@@ -29,6 +29,10 @@ pub fn notice(a: Ask, status: u32, message: str, event: str) -> Action {
 
 /// The first view, drawn here so that the page is there before the WebAssembly is.
 pub fn dashboard(a: Ask) -> Action {
+    if a.auth && !a.signed_in {
+        let back = if a.query.is_empty() { a.path.clone() } else { "${a.path}?${a.query}" }
+        return Action.redirect(302u32, "/auth-ui/login?next=${core.url_encode(back)}", "login")
+    }
     let dir = "/_/${a.build}"
     let h = head(a, "Capillary")
     let boot: Vec<(str, str)> = [("type", "module"), ("src", "$dir/blood-boot.min.js")]
@@ -37,7 +41,7 @@ pub fn dashboard(a: Ask) -> Action {
     h.more.push(web.Head.Tag { kind: "script", attrs: move boot })
     h.more.push(web.Head.Tag { kind: "script", attrs: move tap })
     let wasm = "$dir/page.wasm"
-    let props = ui.Props { path: a.path.clone(), host: a.host.clone(), signed_in: a.signed_in }
+    let props = ui.Props { path: a.path.clone(), host: a.host.clone(), signed_in: a.signed_in, auth: a.auth }
     let html = web.page(h) { v => v.mount(ui.app().with(props.clone()), src: wasm, build_id: a.build) }
     Action { kind: HTML, body: html, event: "dashboard" }
 }

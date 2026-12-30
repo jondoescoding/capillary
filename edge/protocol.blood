@@ -32,6 +32,8 @@ pub struct Ask {
     pub build: str = ""
     /// Where the bare domain goes.
     pub home: str = ""
+    /// Sign-in is done by another site, such as jons-auth.
+    pub auth: bool = false
 }
 
 @derive(std.Json, Eq, Show, Default)
