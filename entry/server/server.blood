@@ -1,0 +1,12 @@
+namespace server
+
+/// Takes a JSON `edge.Call` and writes a JSON `edge.Action`. Returns the length it needs; when that is more than
+/// `out` holds, nothing is written and the caller asks again with more room.
+@export("cap_call")
+pub fn cap_call(input: [u8], mut out: [u8]) -> u64 {
+    let text = edge.run(std.text.from_utf8_lossy(input))
+    if text.len() <= out.len() {
+        for i in 0..text.len() { out[i] = text.byte(i) }
+    }
+    text.len()
+}

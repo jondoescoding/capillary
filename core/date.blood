@@ -1,0 +1,76 @@
+/// Days on the calendar, without a time zone database. `tz` is minutes east of UTC.
+namespace core
+
+pub const DAY_MS: i64 = 86400000
+
+@derive(Copy, Eq, Show)
+pub struct Day { pub year: i64, pub month: i64, pub day: i64 }
+
+const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// Division that rounds down, also for times before 1970.
+priv fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    if a % b < 0 { q - 1 } else { q }
+}
+
+/// Days from 1970-01-01 (Howard Hinnant, "chrono-compatible low-level date algorithms").
+pub fn day_number(d: Day) -> i64 {
+    let y = if d.month <= 2 { d.year - 1 } else { d.year }
+    let era = floor_div(y, 400)
+    let yoe = y - era * 400
+    let mp = (d.month + 9) % 12
+    let doy = (153 * mp + 2) / 5 + d.day - 1
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+pub fn day_of_number(n: i64) -> Day {
+    let z = n + 719468
+    let era = floor_div(z, 146097)
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = yoe + era * 400
+    Day { year: if month <= 2 { year + 1 } else { year }, month, day: doy - (153 * mp + 2) / 5 + 1 }
+}
+
+pub fn day_at(ms: i64, tz: i64) -> Day { day_of_number(floor_div(ms + tz * 60000, DAY_MS)) }
+
+/// Midnight at the start of the day that holds `ms`.
+pub fn day_start(ms: i64, tz: i64) -> i64 { floor_div(ms + tz * 60000, DAY_MS) * DAY_MS - tz * 60000 }
+
+pub fn hour_start(ms: i64, tz: i64) -> i64 { floor_div(ms + tz * 60000, 3600000) * 3600000 - tz * 60000 }
+
+pub fn hour_at(ms: i64, tz: i64) -> i64 { floor_div(ms - day_start(ms, tz), 3600000) }
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// `2027-01-08`
+pub fn iso_day(d: Day) -> str { "${d.year}-${two(d.month)}-${two(d.day)}" }
+
+/// `8 Jan 2027`
+pub fn show_day(d: Day) -> str { "${d.day} ${MONTHS[(d.month - 1).to_u64()]} ${d.year}" }
+
+/// `8 Jan`
+pub fn short_day(d: Day) -> str { "${d.day} ${MONTHS[(d.month - 1).to_u64()]}" }
+
+pub fn parse_day(raw: str) -> Option<Day> {
+    if raw.len() != 10u64 || raw.byte(4u64) != '-' || raw.byte(7u64) != '-' { return .None }
+    for i in 0..10u64 {
+        if i != 4u64 && i != 7u64 && (raw.byte(i) < '0' || raw.byte(i) > '9') { return .None }
+    }
+    let d = Day {
+        year: std.num.parse_i64(raw[0u64..4u64]) ?? 0,
+        month: std.num.parse_i64(raw[5u64..7u64]) ?? 0,
+        day: std.num.parse_i64(raw[8u64..10u64]) ?? 0,
+    }
+    if d.year < 1970 || d.month < 1 || d.month > 12 || d.day < 1 { return .None }
+    // 30 February comes back as another day.
+    if day_of_number(day_number(d)) != d { return .None }
+    .Some(d)
+}
+
+/// The moment a day ends for a person in `tz`.
+pub fn end_of_day(d: Day, tz: i64) -> i64 { (day_number(d) + 1) * DAY_MS - tz * 60000 }

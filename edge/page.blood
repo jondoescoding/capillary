@@ -1,0 +1,43 @@
+/// The pages the Worker writes itself.
+namespace edge
+
+const HTML: str = "text/html; charset=utf-8"
+
+priv fn head(a: Ask, title: str) -> web.Head {
+    let dir = "/_/${a.build}"
+    web.Head {
+        title: title.clone(),
+        color_scheme: "dark",
+        theme_color: "#0a0a0a",
+        icons: web.Icons { svg: "$dir/mark.svg" },
+        styles: ["$dir/app.css"],
+        preload_fonts: ["$dir/openmono-kinky-400.woff2", "$dir/openmono-cond-500.woff2"],
+        noindex: true,
+    }
+}
+
+/// One short sentence for a link that does not open.
+pub fn notice(a: Ask, status: u32, message: str, event: str) -> Action {
+    let html = web.page(head(a, message)) { v =>
+        v.main(class: "door") { v =>
+            v.div(class: "brand big") { v => ui.draw_mark(mut v) }
+            v.h1 { v => v.text(message) }
+        }
+    }
+    Action { status, kind: HTML, body: html, event: event.clone() }
+}
+
+/// The first view, drawn here so that the page is there before the WebAssembly is.
+pub fn dashboard(a: Ask) -> Action {
+    let dir = "/_/${a.build}"
+    let h = head(a, "Capillary")
+    let boot: Vec<(str, str)> = [("type", "module"), ("src", "$dir/blood-boot.min.js")]
+    let tap: Vec<(str, str)> = [("type", "module"), ("src", "$dir/blood-tap.min.js")]
+    h.more.push(web.Head.Tag.link("modulepreload", "$dir/blood-net.min.js"))
+    h.more.push(web.Head.Tag { kind: "script", attrs: move boot })
+    h.more.push(web.Head.Tag { kind: "script", attrs: move tap })
+    let wasm = "$dir/page.wasm"
+    let props = ui.Props { path: a.path.clone(), host: a.host.clone(), signed_in: a.signed_in }
+    let html = web.page(h) { v => v.mount(ui.app().with(props.clone()), src: wasm, build_id: a.build) }
+    Action { kind: HTML, body: html, event: "dashboard" }
+}

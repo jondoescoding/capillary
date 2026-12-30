@@ -1,0 +1,94 @@
+namespace core
+
+test "link names" {
+    assert slug_error("artery") == "" && slug_error("a-b_9") == ""
+    assert slug_error("") != "" && slug_error("a b") != "" && slug_error("Ärtery") != "" && slug_error("a/b") != ""
+    assert slug_error("dashboard") != "" && slug_error("api") != ""
+    let long = ""
+    for _i in 0u64..65u64 { long.push("a") }
+    assert slug_error(long) != "" && slug_error(long[0u64..64u64]) == ""
+}
+
+test "a random name has six clear letters and skips biased bytes" {
+    assert random_slug("ffff000102030405") == "234567"
+    assert slug_error(random_slug("a1b2c3d4e5f60718293a4b5c")) == ""
+    assert random_slug("") == ""
+}
+
+test "addresses" {
+    assert url_error("https://github.com/jondoescoding/artery", "go.example.com") == ""
+    assert url_error("http://localhost:3000/a?b=c#d", "") == ""
+    assert url_error("javascript:alert(1)", "") != "" && url_error("//evil.example", "") != "" && url_error("https://", "") != ""
+    assert url_error("https://a.example/a b", "") != ""
+    assert url_error("https://GO.example.com/x", "go.example.com") != ""
+    assert url_error("https://go.example.com:443/x", "go.example.com") != ""
+    assert url_error("https://go.example.com@github.com/x", "go.example.com") == ""
+    assert url_error("https://x@go.example.com/x", "go.example.com:8787") != ""
+    assert host_of("https://user:pw@Example.com:8080/x") == "example.com"
+}
+
+test "an address without a scheme gets https" {
+    assert tidy_url(" github.com/a ") == "https://github.com/a"
+    assert tidy_url("http://a.example") == "http://a.example"
+    assert tidy_url("mailto:a@b.example") == "mailto:a@b.example"
+    assert tidy_url("javascript:alert(1)") == "javascript:alert(1)"
+}
+
+test "tags go before the hash" {
+    assert with_query("https://a.example/x", "utm_source=li") == "https://a.example/x?utm_source=li"
+    assert with_query("https://a.example/x?a=1#top", "b=2") == "https://a.example/x?a=1&b=2#top"
+    assert with_query("https://a.example/x", "") == "https://a.example/x"
+}
+
+const IPHONE_LINKEDIN: str = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [LinkedInApp]/9.31"
+const EDGE: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"
+
+test "visitors" {
+    assert read_visitor(EDGE) == Visitor { browser: "Edge", system: "Windows", device: "Computer", app: "", bot: false }
+    assert read_visitor(IPHONE_LINKEDIN) == Visitor { browser: "In-app browser", system: "iOS", device: "Phone", app: "linkedin", bot: false }
+    let pad = read_visitor("Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")
+    assert pad.device == "Tablet" && pad.system == "Android" && pad.browser == "Chrome" && !pad.bot
+    assert read_visitor("LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)").bot
+    assert read_visitor("Twitterbot/1.0").bot && read_visitor("").bot && read_visitor("curl/8.1").bot
+    assert !read_visitor("Mozilla/5.0 (Linux; Android 13; CUBOT P80) Chrome/120.0 Mobile Safari/537.36").bot
+}
+
+test "sources: tag, then app, then site" {
+    assert source_of("LinkedIn ", "x", "https://t.co/a") == "linkedin"
+    assert source_of("", "instagram", "https://t.co/a") == "instagram"
+    assert source_of("", "", "https://www.linkedin.com/feed/") == "linkedin"
+    assert source_of("", "", "https://jp.pinterest.com/pin/1") == "pinterest"
+    assert source_of("", "", "https://www.google.com.jm/") == "google"
+    assert source_of("", "", "https://news.ycombinator.com/item?id=1") == "hacker news"
+    assert source_of("", "", "https://www.blog.example/x") == "blog.example"
+    assert source_of("", "", "https://notx.com/") == "notx.com"
+    assert source_of("", "", "") == "direct"
+}
+
+test "days" {
+    let d = Day { year: 2027, month: 1, day: 8 }
+    assert day_number(d) == 20826
+    assert day_of_number(20826) == d
+    assert parse_day("2027-01-08") == .Some(d) && iso_day(d) == "2027-01-08" && show_day(d) == "8 Jan 2027"
+    assert parse_day("2027-02-30").is_none() && parse_day("2028-02-29").is_some() && parse_day("08-01-2027").is_none()
+    // 03:00 UTC is still the evening before in Jamaica (UTC-5).
+    let ms: i64 = 20826 * DAY_MS + 3 * 3600000
+    assert day_at(ms, -300) == Day { year: 2027, month: 1, day: 7 }
+    assert hour_at(ms, -300) == 22
+    assert day_start(ms, -300) == 20825 * DAY_MS + 5 * 3600000
+    assert end_of_day(d, -300) == 20827 * DAY_MS + 5 * 3600000
+    for n in 0..800u64 {
+        let k = n.to_i64() * 97 - 20000
+        assert day_number(day_of_number(k)) == k
+    }
+}
+
+test "qr sizes" {
+    let .Some(a) = qr("https://go.example.com/artery") else { assert false; return }
+    assert a.size == 29u64 && a.dark.len() == 841u64
+    let long = ""
+    for _i in 0..106u64 { long.push("a") }
+    assert qr(long).is_some()
+    long.push("a")
+    assert qr(long).is_none()
+}

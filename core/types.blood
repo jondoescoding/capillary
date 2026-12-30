@@ -1,0 +1,71 @@
+/// What the API sends and takes. The Worker writes these and the dashboard reads them.
+namespace core
+
+@derive(std.Json, web.Wire, Eq, Show, Default)
+pub struct Link {
+    pub slug: str = ""
+    pub url: str = ""
+    pub note: str = ""
+    pub created: i64 = 0
+    /// Milliseconds, or 0 for a link that never ends.
+    pub expires: i64 = 0
+    pub paused: bool = false
+    /// Adds the tags on the short link to the address it opens.
+    pub pass_tags: bool = false
+    pub visits: u64 = 0
+}
+
+@derive(std.Json, web.Wire, Eq, Show, Default)
+pub struct LinkList {
+    pub links: Vec<Link> = []
+    /// The moment of the answer, to tell which links have ended.
+    pub now: i64 = 0
+    /// Minutes east of UTC for the person who asks.
+    pub tz: i64 = 0
+}
+
+/// A new link or the new state of one. An empty `slug` asks for a random one.
+@derive(std.Json, web.Wire, Eq, Show, Default)
+pub struct LinkInput {
+    pub slug: str = ""
+    pub url: str = ""
+    pub note: str = ""
+    /// The last day the link works, `YYYY-MM-DD`, or empty.
+    pub until: str = ""
+    pub paused: bool = false
+    pub pass_tags: bool = false
+}
+
+@derive(std.Json, web.Wire, Eq, Show, Default)
+pub struct Count {
+    pub name: str = ""
+    pub visits: u64 = 0
+}
+
+@derive(std.Json, web.Wire, Eq, Show, Default)
+pub struct Stats {
+    pub visits: u64 = 0
+    pub visitors: u64 = 0
+    /// Visits in the same span just before this one.
+    pub before: u64 = 0
+    pub start: i64 = 0
+    pub step: i64 = 0
+    pub tz: i64 = 0
+    pub series: Vec<u64> = []
+    pub links: Vec<Count> = []
+    pub source: Vec<Count> = []
+    pub campaign: Vec<Count> = []
+    pub content: Vec<Count> = []
+    pub referrer: Vec<Count> = []
+    pub country: Vec<Count> = []
+    pub device: Vec<Count> = []
+    pub browser: Vec<Count> = []
+    pub system: Vec<Count> = []
+}
+
+@derive(std.Json, web.Wire, Eq, Show, Default)
+pub struct Problem {
+    /// The field to fix, or empty.
+    pub field: str = ""
+    pub message: str = ""
+}

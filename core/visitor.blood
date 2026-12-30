@@ -1,0 +1,97 @@
+/// Who opened a link, read from the browser's own description of itself. No address or name is kept.
+namespace core
+
+@derive(Eq, Show)
+pub struct Visitor {
+    pub browser: str
+    pub system: str
+    pub device: str
+    /// The app that opened the link inside itself, such as `linkedin`, or empty.
+    pub app: str
+    pub bot: bool
+}
+
+/// Programs that open links to index, preview or test them. Compared in lower case.
+const BOTS: [str; 28] = [
+    "bot", "crawl", "spider", "slurp", "facebookexternalhit", "facebookcatalog", "meta-externalagent", "whatsapp/", "skypeuripreview",
+    "embedly", "preview", "headless", "lighthouse", "curl/", "wget/", "python", "go-http-client", "node-fetch", "axios/", "okhttp",
+    "java/", "libwww", "httpclient", "postman", "monitor", "uptime", "scrapy", "vercel-",
+]
+
+/// App marks and the source name each one gives. The first match wins.
+const APPS: [(str, str); 12] = [
+    ("linkedinapp", "linkedin"), ("instagram", "instagram"), ("barcelona", "threads"), ("fban/", "facebook"), ("fbav/", "facebook"),
+    ("fb_iab", "facebook"), ("pinterest/", "pinterest"), ("[pinterest", "pinterest"), ("twitter", "x"), ("musical_ly", "tiktok"),
+    ("bytedancewebview", "tiktok"), ("snapchat", "snapchat"),
+]
+
+/// Order matters: most browsers also name the ones they copy.
+const BROWSERS: [(str, str); 13] = [
+    ("edg/", "Edge"), ("edga/", "Edge"), ("edgios/", "Edge"), ("opr/", "Opera"), ("samsungbrowser/", "Samsung Internet"),
+    ("yabrowser/", "Yandex"), ("vivaldi/", "Vivaldi"), ("duckduckgo/", "DuckDuckGo"), ("firefox/", "Firefox"), ("fxios/", "Firefox"),
+    ("crios/", "Chrome"), ("chrome/", "Chrome"), ("safari/", "Safari"),
+]
+
+const SYSTEMS: [(str, str); 7] = [
+    ("iphone", "iOS"), ("ipad", "iPadOS"), ("android", "Android"), ("windows", "Windows"), ("cros ", "ChromeOS"),
+    ("mac os x", "macOS"), ("linux", "Linux"),
+]
+
+priv fn first_match(ua: str, table: [(str, str)], fallback: str) -> str {
+    for i in 0..table.len() {
+        if ua.contains(table[i].0) { return table[i].1.clone() }
+    }
+    fallback.clone()
+}
+
+pub fn read_visitor(user_agent: str) -> Visitor {
+    let ua = lower(user_agent)
+    let app = first_match(ua, APPS, "")
+    let bot = ua.trim().is_empty()
+    for i in 0..BOTS.len() {
+        if ua.contains(BOTS[i]) { bot = true }
+    }
+    // Cubot makes phones.
+    if ua.contains("cubot") && !ua.contains("+http") { bot = false }
+    let tablet = ua.contains("ipad") || ua.contains("tablet") || (ua.contains("android") && !ua.contains("mobile"))
+    let phone = ua.contains("mobi") || ua.contains("iphone")
+    Visitor {
+        browser: if !app.is_empty() { "In-app browser" } else { first_match(ua, BROWSERS, "Other") },
+        system: first_match(ua, SYSTEMS, "Other"),
+        device: if tablet { "Tablet" } else if phone { "Phone" } else { "Computer" },
+        app,
+        bot,
+    }
+}
+
+/// Sites that people know by one name but that send visits from many hosts.
+const SITES: [(str, str); 26] = [
+    ("linkedin.com", "linkedin"), ("lnkd.in", "linkedin"), ("t.co", "x"), ("x.com", "x"), ("twitter.com", "x"), ("youtube.com", "youtube"),
+    ("youtu.be", "youtube"), ("facebook.com", "facebook"), ("fb.me", "facebook"), ("instagram.com", "instagram"), ("threads.net", "threads"),
+    ("threads.com", "threads"), ("reddit.com", "reddit"), ("redd.it", "reddit"), ("tiktok.com", "tiktok"), ("pin.it", "pinterest"),
+    ("github.com", "github"), ("ycombinator.com", "hacker news"), ("bsky.app", "bluesky"), ("discord.com", "discord"), ("t.me", "telegram"),
+    ("bing.com", "bing"), ("duckduckgo.com", "duckduckgo"), ("medium.com", "medium"), ("substack.com", "substack"), ("chatgpt.com", "chatgpt"),
+]
+
+/// `www.linkedin.com` is `linkedin`. A site without a known name keeps its host.
+pub fn site_name(host: str) -> str {
+    if host.is_empty() { return "" }
+    for i in 0..SITES.len() {
+        let site = SITES[i].0.clone()
+        if host == site || host.ends_with(".$site") { return SITES[i].1.clone() }
+    }
+    // Pinterest and Google use one host per country.
+    let dotted = ".$host"
+    if dotted.contains(".pinterest.") { return "pinterest" }
+    if dotted.contains(".google.") { return "google" }
+    if host.starts_with("www.") { host[4u64..host.len()].clone() } else { host.clone() }
+}
+
+/// The tag on the link wins, then the app, then the site the visit came from.
+pub fn source_of(tag: str, app: str, referrer: str) -> str {
+    let named = lower(tag.trim())
+    if !named.is_empty() { return named }
+    if !app.is_empty() { return app.clone() }
+    let site = site_name(host_of(referrer))
+    if site.is_empty() { "direct" } else { site }
+}

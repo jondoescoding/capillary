@@ -1,0 +1,161 @@
+/// What the dashboard knows, and where it is.
+namespace ui
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct Props {
+    pub path: str = "/dashboard"
+    /// The short link site, such as `go.example.com`.
+    pub host: str = ""
+    pub signed_in: bool = false
+}
+
+@derive(Eq, Show, Default, web.Wire)
+pub enum Route {
+    @std.Default(default)
+    Overview
+    Links
+    Link(str)
+    Missing
+}
+
+impl web.Route for Route {
+    fn parse(path: str) -> Option<Self> { .Some(route_of(path)) }
+    fn href(r: Self) -> str { route_path(r) }
+}
+
+pub fn route_of(target: str) -> Route {
+    let end = std.num.min(target.find("?") ?? target.len(), target.find("#") ?? target.len())
+    let path = if end > 1u64 && target.byte(end - 1u64) == '/' { target[0u64..end - 1u64].clone() } else { target[0u64..end].clone() }
+    if path == "/dashboard" { return .Overview }
+    if path == "/dashboard/links" { return .Links }
+    if path.starts_with("/dashboard/links/") {
+        let slug = path[17u64..path.len()].clone()
+        if core.slug_error(slug).is_empty() { return .Link(slug) }
+    }
+    .Missing
+}
+
+pub fn route_path(r: Route) -> str {
+    match r {
+        .Overview => "/dashboard",
+        .Links => "/dashboard/links",
+        .Link(slug) => "/dashboard/links/$slug",
+        .Missing => "/dashboard/missing",
+    }
+}
+
+/// The dialog for a new link or a change. `old` is empty for a new link.
+@derive(Eq, Show, Default, web.Wire)
+pub struct Editor {
+    pub open: bool = false
+    pub old: str = ""
+    pub slug: str = ""
+    pub url: str = ""
+    pub note: str = ""
+    pub until: str = ""
+    pub paused: bool = false
+    pub pass_tags: bool = false
+    pub problem: core.Problem = core.Problem {}
+}
+
+@derive(Copy, Eq, Show, Default, web.Wire)
+pub enum Work {
+    @std.Default(default)
+    None
+    SignIn
+    SignOut
+    Save
+    Pause
+    Delete
+}
+
+@derive(Default, web.Wire)
+pub struct State {
+    pub route: Route = .Overview
+    pub host: str = ""
+    pub signed_in: bool = false
+    pub links: web.Query<core.LinkList> = web.Query.idle<core.LinkList, web.NetError>()
+    pub stats: web.Query<core.Stats> = web.Query.idle<core.Stats, web.NetError>()
+    pub range: str = "30d"
+    pub bots: bool = false
+    pub search: str = ""
+    pub by_visits: bool = false
+    /// Show every link, not only the first ones.
+    pub all: bool = false
+    /// The bar the reader points at, plus one. 0 is none.
+    pub picked: u64 = 0
+    pub editor: Editor = Editor {}
+    /// The link that waits for "Delete", or empty.
+    pub deleting: str = ""
+    /// The list shown in full, or empty.
+    pub full: str = ""
+    pub work: Work = .None
+    pub request: Option<web.RequestId> = .None
+    /// Why the last action failed, or empty.
+    pub trouble: str = ""
+}
+
+pub enum Msg {
+    Routed(Route)
+    Range(str)
+    Bots(bool)
+    Pick(u64)
+    Search(str)
+    ByVisits(bool)
+    All
+    New
+    Edit(str)
+    EditSlug(str)
+    EditUrl(str)
+    EditNote(str)
+    EditUntil(str)
+    EditPaused(bool)
+    EditPass(bool)
+    Save
+    Pause(str)
+    AskDelete(str)
+    Delete
+    Full(str)
+    Close
+    SignIn(web.Form)
+    SignOut
+    Refresh
+    GotLinks(web.Query.Reply)
+    GotStats(web.Query.Reply)
+    Done(web.RequestId, Result<web.Response, web.NetError>)
+}
+
+pub fn find(s: State, slug: str) -> Option<core.Link> {
+    let .Some(list) = s.links.value() else { return .None }
+    for i in 0..list.links.len() {
+        if list.links[i].slug == slug { return .Some(list.links[i].clone()) }
+    }
+    .None
+}
+
+pub fn dialog_open(s: State) -> bool { s.editor.open || !s.deleting.is_empty() || !s.full.is_empty() }
+
+/// Positions of the links that match the search, in the chosen order.
+pub fn shown_links(s: State, list: core.LinkList) -> Vec<u64> {
+    let want = core.lower(s.search.trim())
+    let out: Vec<u64> = []
+    for i in 0..list.links.len() {
+        let l = list.links[i]
+        if want.is_empty() || l.slug.contains(want) || core.lower(l.url).contains(want) || core.lower(l.note).contains(want) { out.push(i) }
+    }
+    if s.by_visits {
+        out.sort_by { a, b => std.Ord.cmp(list.links[b].visits, list.links[a].visits) }
+    }
+    out
+}
+
+/// `12,345`
+pub fn number(n: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0u64 && (digits.len() - i) % 3u64 == 0u64 { out.push(",") }
+        out.push(digits[i..i + 1u64])
+    }
+    out
+}

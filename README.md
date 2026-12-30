@@ -1,0 +1,122 @@
+# Capillary
+
+Short links with click counts, on your own domain. Written in [Blood](https://github.com/anomalyco/blood), it runs on Cloudflare's free plan.
+
+![Overview](docs/overview.png)
+
+| One link | On a phone |
+| --- | --- |
+| ![Link page](docs/link.png) | ![Phone](docs/phone.png) |
+
+## What you get
+
+- **Links:** your own name or a random one, a note, a last day, pause and resume, search. A rename keeps the visits.
+- **Copy for LinkedIn, X, YouTube…:** each button copies the same link with its source on it, such as `go.example.com/artery?s=linkedin`, so you know which post sent the visit.
+- **Counts:** visits, visitors and change against the time before, by source, campaign, content, referrer, country, device, browser and system.
+- **Bots kept apart:** link previews and crawlers are saved but hidden until you ask for them.
+- **QR codes** as SVG.
+- **An API** for everything the dashboard does.
+- **No cookies for visitors, and no addresses saved.** A visitor is a code that changes every day and cannot be turned back.
+
+## Set it up
+
+You need a free Cloudflare account and Node 22 or later. You do not need Blood: the built files are in `dist/`.
+
+```sh
+git clone https://github.com/jondoescoding/capillary
+cd capillary
+npm install
+npx wrangler login
+npx wrangler deploy
+npx wrangler secret put SITE_TOKEN   # 16 or more characters; this is your password
+```
+
+Open the address that `deploy` prints, with `/dashboard` at the end.
+
+Or let Cloudflare copy the repo and deploy it:
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/jondoescoding/capillary)
+
+### Your domain and settings
+
+Set these once. Later deploys keep them.
+
+```sh
+npx wrangler deploy --domain go.example.com --var HOME_URL:https://example.com --var LOCATION:enam
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `--domain` | A name on a domain that Cloudflare already manages |
+| `HOME_URL` | Where the bare domain goes. Empty opens the dashboard |
+| `LOCATION` | Where the database lives: `wnam`, `enam`, `sam`, `weur`, `eeur`, `apac`, `oc`, `afr` or `me`. It counts only before the first use |
+
+### What the free plan holds
+
+Cloudflare's free plan allows 100,000 requests and 100,000 written rows a day. One visit is one request and two rows, so that is about 50,000 visits a day. When the database does not answer, a link still opens from a spare copy if someone opened it nearby in the last day; that visit is not counted.
+
+## Tags
+
+A visit gets its source from the first of these that is there:
+
+1. `utm_source` or the short `s` on the link
+2. the app that opened it, such as LinkedIn's or Instagram's own browser
+3. the site it came from
+4. otherwise `direct`
+
+`utm_campaign` and `utm_content` are saved too. Turn on "Pass tags on to the page" to hand the tags to the page the link opens, for the analytics on that page.
+
+## API
+
+Send `Authorization: Bearer <SITE_TOKEN>`.
+
+| Request | Does |
+| --- | --- |
+| `GET /api/links` | All links |
+| `POST /api/links` | Makes a link |
+| `GET`, `PUT`, `DELETE /api/links/<name>` | Reads, replaces or deletes a link and its visits |
+| `GET /api/links/<name>/qr.svg` | QR code |
+| `GET /api/stats?range=30d&link=<name>&bots=1` | Counts for `24h`, `7d`, `30d`, `90d` or `1y`; `link` and `bots` are optional |
+
+```sh
+curl https://go.example.com/api/links -H "Authorization: Bearer $SITE_TOKEN" \
+  -d '{"url":"https://github.com/you/project","slug":"project","note":"Launch post","until":"2027-01-31","pass_tags":false}'
+```
+
+Only `url` is needed. An error is `{"field":"slug","message":"Another link has this name."}`.
+
+## How it works
+
+```
+visit ─▶ worker/index.js ─▶ edge/ (Blood) ─▶ SQL ─▶ database ─▶ edge/ (Blood) ─▶ redirect
+```
+
+| Folder | Holds |
+| --- | --- |
+| `core/` | Rules for links, tags, visitors, dates and the QR code |
+| `edge/` | Routes, the API, SQL, and the first view of each page |
+| `ui/` | The dashboard, which runs in the browser as WebAssembly |
+| `entry/` | The two WebAssembly files |
+| `worker/` | The JavaScript that Cloudflare needs: requests, sign-in codes and running the SQL |
+
+The dashboard uses [blood-web](https://github.com/anomalyco/blood-web). The database is one SQLite [Durable Object](https://developers.cloudflare.com/durable-objects/), so there is nothing to create by hand. Finding a link and saving its visit are one transaction.
+
+Two limits to know: charts use your time zone's offset of today for the whole span, so days before a clock change start an hour off. And Blood is an early language: its makers call it pre-alpha.
+
+## Work on it
+
+You need Docker. `./blood.sh` runs the pinned Blood 0.0.26 in a container.
+
+```sh
+npm run check                    # types, lint and Blood tests
+npm run blood:build              # writes dist/
+echo SITE_TOKEN=local-token-for-tests-0001 > .dev.vars
+./tests/dev.sh                   # http://127.0.0.1:8799, always starts empty
+npm run test:browser             # needs Chromium; BROWSER=/path/to/chromium if it is not in /usr/bin
+```
+
+Commit `dist/` with the code it comes from.
+
+## License
+
+MIT. The OpenMono fonts in `assets/fonts` have the [SIL Open Font License](assets/fonts/OpenMono-OFL.txt). `dist` includes scripts from blood-web, also MIT ([notice](THIRD-PARTY.txt)).

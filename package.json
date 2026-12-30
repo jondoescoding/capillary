@@ -1,0 +1,19 @@
+{
+  "name": "capillary",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "blood:build": "./build.sh",
+    "check": "./blood.sh check --all-errors && ./blood.sh lint && ./blood.sh test",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "devDependencies": {
+    "jsqr": "^1.4.0",
+    "playwright-core": "^1.66.1",
+    "wrangler": "^4.177.0"
+  }
+}

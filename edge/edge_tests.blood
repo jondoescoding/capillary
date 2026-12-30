@@ -1,0 +1,119 @@
+namespace edge
+
+priv fn ask(method: str, target: str) -> Ask {
+    let q = target.find("?") ?? target.len()
+    Ask {
+        method: method.clone(),
+        path: target[0u64..q].clone(),
+        query: if q < target.len() { target[q + 1u64..target.len()].clone() } else { "" },
+        host: "go.example.com",
+        agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0 Safari/537.36",
+        country: "JM",
+        tz: -300,
+        now: 1799366400000,
+        random: "000102030405060708090a0b",
+        visitor: "v1",
+        home: "https://example.com",
+    }
+}
+
+priv fn owner(method: str, target: str, body: str = "") -> Ask {
+    let a = ask(method, target)
+    a.signed_in = true
+    a.by_token = true
+    a.body = body.clone()
+    a
+}
+
+const ARTERY: str = "{\"slug\":\"artery\",\"url\":\"https://github.com/jondoescoding/artery\",\"note\":\"\",\"created\":1,\"expires\":0,\"paused\":false,\"pass_tags\":false,\"visits\":0}"
+
+test "a link opens and saves the visit in one go" {
+    let a = ask("GET", "/Artery?s=LinkedIn&utm_content=jan-8")
+    let first = handle(a)
+    assert first.queries.len() == 3u64 && first.spare == "artery"
+    assert first.queries[0u64].args == ["artery"]
+    assert first.queries[1u64].args[5u64] == "linkedin" && first.queries[1u64].args[7u64] == "jan-8" && first.queries[1u64].args[4u64] == "0"
+    let done = answer(a, [ARTERY, "", ""])
+    assert done.status == 302u32 && done.location == "https://github.com/jondoescoding/artery"
+}
+
+test "bots and early loads are marked, and a HEAD request saves nothing" {
+    let bot = ask("GET", "/artery")
+    bot.agent = "LinkedInBot/1.0"
+    let b = handle(bot)
+    assert b.queries.len() == 2u64 && b.queries[1u64].args[4u64] == "1"
+    let early = ask("GET", "/artery")
+    early.purpose = "prefetch;prerender"
+    assert handle(early).queries.len() == 2u64
+    assert handle(ask("HEAD", "/artery")).queries.len() == 1u64
+}
+
+test "tags pass on only when the link asks for it" {
+    let link = core.Link { slug: "p", url: "https://a.example/x?b=1#top", pass_tags: true }
+    let a = ask("GET", "/p?s=x&utm_campaign=jan&other=1")
+    assert answer(a, [std.json.encode(link)]).location == "https://a.example/x?b=1&utm_source=x&utm_campaign=jan#top"
+    link.pass_tags = false
+    assert answer(a, [std.json.encode(link)]).location == "https://a.example/x?b=1#top"
+}
+
+test "links that do not open" {
+    let a = ask("GET", "/artery")
+    assert answer(a, [""]).status == 404u32
+    assert answer(a, [std.json.encode(core.Link { url: "https://a.example", paused: true })]).status == 410u32
+    assert answer(a, [std.json.encode(core.Link { url: "https://a.example", expires: a.now })]).status == 410u32
+    assert answer(a, [std.json.encode(core.Link { url: "https://a.example", expires: a.now + 1 })]).status == 302u32
+    assert handle(ask("GET", "/a/b")).status == 404u32 && handle(ask("GET", "/%00")).status == 404u32
+    assert handle(ask("POST", "/artery")).status == 405u32
+}
+
+test "the bare domain" {
+    assert handle(ask("GET", "/")).location == "https://example.com"
+}
+
+test "the API needs a sign-in, and a cookie works only from our own pages" {
+    assert handle(ask("GET", "/api/links")).status == 401u32
+    assert handle(ask("GET", "/api/session")).status == 200u32
+    let a = ask("POST", "/api/links")
+    a.signed_in = true
+    a.body = "{\"url\":\"https://a.example\"}"
+    a.origin = "https://evil.example"
+    a.fetch_site = "cross-site"
+    assert handle(a).status == 403u32
+    a.origin = "https://go.example.com"
+    a.fetch_site = "same-origin"
+    assert handle(a).queries.len() == 1u64
+    a.origin = ""
+    a.fetch_site = ""
+    assert handle(a).status == 403u32
+}
+
+test "a new link is checked" {
+    let made = handle(owner("POST", "/api/links", "{\"url\":\"github.com/a\",\"until\":\"2027-01-08\"}"))
+    assert made.queries.len() == 1u64
+    assert made.queries[0u64].args == ["234567", "https://github.com/a", "", "1799366400000", "1799470800000", "0", "0"]
+    assert handle(owner("POST", "/api/links", "{\"url\":\"javascript:alert(1)\"}")).status == 422u32
+    assert handle(owner("POST", "/api/links", "{\"url\":\"https://go.example.com/x\"}")).status == 422u32
+    assert handle(owner("POST", "/api/links", "{\"url\":\"https://a.example\",\"slug\":\"api\"}")).status == 422u32
+    assert handle(owner("POST", "/api/links", "{\"url\":\"https://a.example\",\"until\":\"soon\"}")).status == 422u32
+    assert handle(owner("POST", "/api/links", "nonsense")).status == 400u32
+    let a = owner("POST", "/api/links", "{}")
+    assert answer(a, [""]).status == 409u32 && answer(a, [ARTERY]).status == 201u32
+}
+
+test "changing and deleting" {
+    let put = owner("PUT", "/api/links/artery", "{\"slug\":\"art\",\"url\":\"https://a.example\"}")
+    assert handle(put).queries.len() == 2u64
+    assert answer(put, ["", ""]).status == 404u32 && answer(put, [ARTERY, ""]).status == 409u32 && answer(put, [ARTERY, ARTERY]).status == 200u32
+    let del = owner("DELETE", "/api/links/artery")
+    assert answer(del, ["", ""]).status == 404u32 && answer(del, ["", "artery"]).status == 204u32
+}
+
+test "spans end with the step that holds now" {
+    let now: i64 = 1799366400000
+    for r in ["24h", "7d", "30d", "90d", "1y"] {
+        let .Some(s) = span_of(r, now, -300) else { assert false; return }
+        let last = s.start + (s.count - 1) * s.step
+        assert last <= now && now < last + s.step
+    }
+    assert span_of("5m", now, 0).is_none()
+}

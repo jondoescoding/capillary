@@ -1,0 +1,11 @@
+/// The dashboard. The Worker draws the first view of it and the browser takes over from there.
+Package {
+    name: "ui"
+    src: "."
+    caps: []
+    test_caps: []
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "7455e0ebf55a8fe4691380ed100dc1eef2054687", path: "pkg/web" } }
+    ]
+}

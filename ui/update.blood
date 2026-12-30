@@ -1,0 +1,220 @@
+/// What each message does.
+namespace ui
+
+pub fn app() -> web.App<State, Msg, Props> {
+    web.App.from("capillary", init, draw, on).on_mount(on_mount).listen(listen)
+}
+
+pub fn init(move p: Props) -> State {
+    State { route: route_of(p.path), host: move p.host, signed_in: p.signed_in }
+}
+
+pub fn on_mount(mut s: State, _env: web.Env, mut c: web.Cmds<Msg>) { load(mut s, mut c) }
+
+pub fn listen(s: State, mut sub: web.Subs<Msg>) {
+    sub.route<Route, Msg> { move r => .Routed(move r) }
+    s.links.listen(mut sub) { move r => .GotLinks(move r) }
+    s.stats.listen(mut sub) { move r => .GotStats(move r) }
+    sub.responses { id, move r => .Done(id, move r) }
+    if s.signed_in && !dialog_open(s) { sub.every("refresh", std.time.seconds(60), .Refresh) }
+    if dialog_open(s) { sub.shortcut("Escape", .Close, ignore_inputs: false) }
+}
+
+priv fn stats_url(s: State) -> str {
+    let bots = if s.bots { "&bots=1" } else { "" }
+    let link = match s.route { .Link(slug) => "&link=$slug", _ => "" }
+    "/api/stats?range=${s.range}$link$bots"
+}
+
+/// Gets what the current page shows. Data that is already here stays.
+priv fn load(mut s: State, mut c: web.Cmds<Msg>) {
+    if !s.signed_in { return }
+    s.links.load(web.Request.get("/api/links"), mut c)
+    if s.route == Route.Links || s.route == Route.Missing { return }
+    s.stats.load(web.Request.get(stats_url(s)), mut c, keep_previous: true)
+}
+
+priv fn close(mut s: State) {
+    s.editor = Editor {}
+    s.deleting = ""
+    s.full = ""
+    s.trouble = ""
+}
+
+priv fn go(mut s: State, move to: Route) {
+    s.route = move to
+    s.picked = 0u64
+    close(mut s)
+}
+
+/// Sends an action, one at a time.
+priv fn send(mut s: State, work: Work, move req: web.Request, mut c: web.Cmds<Msg>) {
+    if s.work != Work.None { return }
+    s.work = work
+    s.trouble = ""
+    s.request = .Some(c.fetch(move req))
+}
+
+priv fn refused(e: web.NetError) -> core.Problem {
+    match e {
+        .Status(_, body) => std.json.decode<core.Problem>(body) catch { std.json.Bad { .. } => core.Problem { field: "", message: "The server did not answer as expected. Try again." } },
+        .Offline => core.Problem { field: "", message: "You are offline." },
+        .Timeout => core.Problem { field: "", message: "The server took too long. Try again." },
+        _ => core.Problem { field: "", message: "That did not work. Try again." },
+    }
+}
+
+priv fn signed_out(r: web.NetError) -> bool { r is .Status(code, _) && code == 401u16 }
+
+priv fn open_editor(mut s: State, move e: Editor, mut c: web.Cmds<Msg>) {
+    close(mut s)
+    s.editor = move e
+    c.focus(web.Id.root().child("editor").child("url"))
+}
+
+priv fn input_of(e: Editor) -> core.LinkInput {
+    core.LinkInput { slug: e.slug.clone(), url: e.url.clone(), note: e.note.clone(), until: e.until.clone(), paused: e.paused, pass_tags: e.pass_tags }
+}
+
+/// The last day a link works, as the form writes it.
+priv fn until_of(l: core.Link, tz: i64) -> str {
+    if l.expires == 0 { "" } else { core.iso_day(core.day_at(l.expires - 1, tz)) }
+}
+
+priv fn editor_of(s: State, l: core.Link) -> Editor {
+    let tz = match s.links.value() { .Some(list) => list.tz, .None => 0 }
+    Editor {
+        open: true, old: l.slug.clone(), slug: l.slug.clone(), url: l.url.clone(), note: l.note.clone(),
+        until: until_of(l, tz), paused: l.paused, pass_tags: l.pass_tags,
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
+    match move msg {
+        .Routed(to) => {
+            if to == s.route { c.skip_draw(); return }
+            go(mut s, move to)
+            // Takes the reader to the top and tells a screen reader where it is.
+            c.focus(web.Id.root().child("title"))
+            load(mut s, mut c)
+        },
+        .Range(r) => { s.range = move r; s.picked = 0u64; load(mut s, mut c) },
+        .Bots(on) => { s.bots = on; s.picked = 0u64; load(mut s, mut c) },
+        .Pick(i) => { if s.picked == i { c.skip_draw() } else { s.picked = i } },
+        .Search(q) => s.search = move q,
+        .ByVisits(on) => s.by_visits = on,
+        .All => s.all = true,
+        .New => open_editor(mut s, Editor { open: true }, mut c),
+        .Edit(slug) => { if find(s, slug) is .Some(l) { let e = editor_of(s, l); open_editor(mut s, move e, mut c) } },
+        .EditSlug(x) => s.editor.slug = move x,
+        .EditUrl(x) => s.editor.url = move x,
+        .EditNote(x) => s.editor.note = move x,
+        .EditUntil(x) => s.editor.until = move x,
+        .EditPaused(on) => s.editor.paused = on,
+        .EditPass(on) => s.editor.pass_tags = on,
+        .Save => save(mut s, mut c),
+        .Pause(slug) => {
+            let .Some(l) = find(s, slug) else { return }
+            let e = editor_of(s, l)
+            e.paused = !l.paused
+            send(mut s, .Pause, web.Request.put_json("/api/links/$slug", input_of(e)), mut c)
+        },
+        .AskDelete(slug) => {
+            close(mut s)
+            s.deleting = move slug
+            c.focus(web.Id.root().child("delete").child("keep"))
+        },
+        .Delete => {
+            let slug = s.deleting.clone()
+            send(mut s, .Delete, web.Request.delete("/api/links/$slug"), mut c)
+        },
+        .Full(name) => {
+            close(mut s)
+            s.full = move name
+            c.focus(web.Id.root().child("full").child("close"))
+        },
+        .Close => close(mut s),
+        .SignIn(form) => {
+            let token = (form.get("token") ?? "").trim()
+            if token.is_empty() { s.trouble = "Enter your site token."; return }
+            send(mut s, .SignIn, web.Request.post("/api/login", .Text(token)), mut c)
+        },
+        .SignOut => send(mut s, .SignOut, web.Request.post("/api/logout"), mut c),
+        .Refresh => {
+            s.links.refresh(mut c)
+            if s.route != Route.Links { s.stats.refresh(mut c) }
+        },
+        .GotLinks(reply) => { if s.links.receive(reply) { check_session(mut s) } else { c.skip_draw() } },
+        .GotStats(reply) => { if s.stats.receive(reply) { check_session(mut s) } else { c.skip_draw() } },
+        .Done(id, result) => {
+            if s.request != .Some(id) { c.skip_draw(); return }
+            let work = s.work
+            s.work = .None
+            s.request = .None
+            match result {
+                .Ok(reply) => finish(mut s, work, reply, mut c),
+                // A 204 answer has no body, and that is what deleting sends.
+                .Err(.NoContent) => finish(mut s, work, web.Response { status: 204u16, headers: [], body: [] }, mut c),
+                .Err(e) => {
+                    if signed_out(e) && work != Work.SignIn { s.signed_in = false; close(mut s); return }
+                    let p = refused(e)
+                    if work == Work.Save { s.editor.problem = move p } else { s.trouble = move p.message }
+                },
+            }
+        },
+    }
+}
+
+/// A refused request means the session ended.
+priv fn check_session(mut s: State) {
+    let ended = match s.links.state() { .Failed { error: e, .. } => signed_out(e), _ => false }
+    if ended { s.signed_in = false }
+}
+
+/// Checks what can be checked here first, with the Worker's own rules.
+priv fn save(mut s: State, mut c: web.Cmds<Msg>) {
+    let slug = core.lower(s.editor.slug.trim())
+    let url = core.tidy_url(s.editor.url)
+    let bad_url = core.url_error(url, s.host)
+    let bad_slug = if slug.is_empty() { "" } else { core.slug_error(slug) }
+    if !bad_url.is_empty() { s.editor.problem = core.Problem { field: "url", message: bad_url }; return }
+    if !bad_slug.is_empty() { s.editor.problem = core.Problem { field: "slug", message: bad_slug }; return }
+    s.editor.problem = core.Problem {}
+    let input = input_of(s.editor)
+    let old = s.editor.old.clone()
+    let req = if old.is_empty() { web.Request.post_json("/api/links", input) } else { web.Request.put_json("/api/links/$old", input) }
+    send(mut s, .Save, move req, mut c)
+}
+
+priv fn finish(mut s: State, work: Work, reply: web.Response, mut c: web.Cmds<Msg>) {
+    match work {
+        .SignIn => { s.signed_in = true; s.links = web.Query.idle<core.LinkList, web.NetError>(); load(mut s, mut c) },
+        .SignOut => {
+            let host = s.host.clone()
+            s = State { host }
+            c.navigate("/dashboard", replace: true)
+        },
+        .Save | .Pause => {
+            let saved = match reply.json<core.Link>() {
+                .Ok(l) => l,
+                .Err(e) => { s.trouble = refused(e).message; return },
+            }
+            let moved = work == Work.Save && s.route != Route.Link(saved.slug.clone())
+            close(mut s)
+            s.links.refresh(mut c)
+            if moved && !saved.slug.is_empty() {
+                let to = Route.Link(saved.slug)
+                c.navigate(route_path(to))
+                go(mut s, move to)
+                load(mut s, mut c)
+            }
+        },
+        .Delete => {
+            close(mut s)
+            s.links.refresh(mut c)
+            go(mut s, .Links)
+            c.navigate("/dashboard/links", replace: true)
+        },
+        .None => {},
+    }
+}

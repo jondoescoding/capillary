@@ -1,0 +1,500 @@
+/// The pages. Lists and the chart keep their size while data loads, so nothing moves when it arrives.
+namespace ui
+
+const RANGES: [(str, str); 5] = [("24h", "24 hours"), ("7d", "7 days"), ("30d", "30 days"), ("90d", "90 days"), ("1y", "1 year")]
+const LIST_ROWS: u64 = 6u64
+const LINK_ROWS: u64 = 100u64
+
+/// Places to share a link, and the source each copy carries.
+const PLACES: [(str, str); 8] = [
+    ("LinkedIn", "linkedin"), ("X", "x"), ("YouTube", "youtube"), ("GitHub", "github"),
+    ("Instagram", "instagram"), ("Threads", "threads"), ("Reddit", "reddit"), ("Email", "email"),
+]
+
+pub fn draw(s: State, mut v: web.View<Msg>) {
+    if !s.signed_in { draw_sign_in(s, mut v); return }
+    v.div(class: "app", inert: dialog_open(s)) { v =>
+        draw_header(s, mut v)
+        v.main { v =>
+            match s.route {
+                .Overview => draw_overview(s, mut v),
+                .Links => draw_links(s, mut v),
+                .Link(slug) => draw_link(s, slug, mut v),
+                .Missing => draw_missing("There is no page here", mut v),
+            }
+        }
+    }
+    if s.editor.open { draw_editor(s, mut v) }
+    if !s.deleting.is_empty() { draw_delete(s, mut v) }
+    if !s.full.is_empty() { draw_full(s, mut v) }
+}
+
+/// One line that splits in three: a vessel that branches.
+pub fn draw_mark<M>(mut v: web.View<M>) {
+    v.el("svg", class: "mark", decorative: true) { v =>
+        v.attr("viewBox", "0 0 24 24")
+        v.el("path") { v => v.attr("d", "M1 12h7M8 12C12 12 11 4 16 4h7M8 12h15M8 12c4 0 3 8 8 8h7") }
+    }
+}
+
+priv fn draw_header(s: State, mut v: web.View<Msg>) {
+    v.header(class: "top") { v =>
+        v.link("/dashboard", class: "brand", label: "Capillary") { v =>
+            draw_mark(mut v)
+            v.span { v => v.text("Capillary") }
+        }
+        v.nav(class: "tabs", label: "Pages") { v =>
+            v.link("/dashboard", class: "tab") { v =>
+                if s.route == Route.Overview { v.aria(.Current("page")) }
+                v.text("Overview")
+            }
+            v.link("/dashboard/links", class: "tab") { v =>
+                if s.route == Route.Links || s.route is .Link(_) { v.aria(.Current("page")) }
+                v.text("Links")
+            }
+        }
+        v.button("new", "New link", .New, class: "solid")
+        v.button("out", "Sign out", .SignOut, class: "plain out", disabled: s.work != Work.None)
+    }
+}
+
+priv fn draw_title(text: str, mut v: web.View<Msg>) {
+    v.h1(key: "title", class: "title", tab: .Skip) { v => v.text(text) }
+}
+
+priv fn draw_missing(text: str, mut v: web.View<Msg>) {
+    draw_title(text, mut v)
+    v.p { v => v.link("/dashboard/links", class: "red") { v => v.text("All links") } }
+}
+
+priv fn draw_trouble(text: str, mut v: web.View<Msg>) {
+    v.p(class: "trouble", role: "alert") { v => v.text(text) }
+}
+
+// ── Sign in ──────────────────────────────────────────────────────────────────
+
+priv fn draw_sign_in(s: State, mut v: web.View<Msg>) {
+    v.main(class: "door") { v =>
+        v.div(class: "brand big") { v =>
+            draw_mark(mut v)
+            v.h1 { v => v.text("Capillary") }
+        }
+        v.form("signin", "/api/login", { move f => .SignIn(move f) }) { v =>
+            v.label { v =>
+                v.span(class: "name") { v => v.text("Site token") }
+                v.el("input", key: "token", class: "input") { v =>
+                    v.attr("type", "password")
+                    v.attr("name", "token")
+                    v.attr("autocomplete", "current-password")
+                    v.attr("required", "")
+                }
+            }
+            v.submit(if s.work == Work.SignIn { "Signing in" } else { "Sign in" }, class: "solid", disabled: s.work != Work.None)
+            draw_trouble(s.trouble, mut v)
+        }
+    }
+}
+
+// ── Numbers ──────────────────────────────────────────────────────────────────
+
+priv fn draw_range(s: State, mut v: web.View<Msg>) {
+    v.div(class: "bar") { v =>
+        v.div(class: "tabs", role: "group", label: "Time") { v =>
+            for i in 0..RANGES.len() {
+                let (id, name) = RANGES[i]
+                v.el("button", key: id, class: "tab", label: name) { v =>
+                    v.attr("type", "button")
+                    v.aria(.Pressed(s.range == id))
+                    v.on_click(.Range(id.clone()))
+                    v.text(id)
+                }
+            }
+        }
+        v.label(class: "check") { v =>
+            v.checkbox("bots", "Count bots", s.bots) { on => .Bots(on) }
+            v.span { v => v.text("Bots") }
+        }
+    }
+}
+
+priv fn draw_overview(s: State, mut v: web.View<Msg>) {
+    draw_title("Overview", mut v)
+    draw_range(s, mut v)
+    draw_stats(s, true, mut v)
+}
+
+/// `+24%` against the same span before. Nothing to compare gives a dash.
+pub fn change(now: u64, before: u64) -> str {
+    if before == 0u64 { return "–" }
+    let a = now.to_i64()
+    let b = before.to_i64()
+    let p = ((a - b) * 200 + (if a >= b { b } else { -b })) / (b * 2)
+    if p > 999 { "+999%" } else if p > 0 { "+$p%" } else { "$p%" }
+}
+
+priv fn draw_figure(name: str, value: str, mut v: web.View<Msg>) {
+    v.div(class: "figure") { v =>
+        v.span(class: "name") { v => v.text(name) }
+        v.span(class: "value") { v => v.text(value) }
+    }
+}
+
+priv fn draw_stats(s: State, with_links: bool, mut v: web.View<Msg>) {
+    let empty = core.Stats {}
+    let ready = s.stats.value().is_some()
+    if !ready && s.stats.state() is .Failed { .. } {
+        v.div(class: "none") { v =>
+            v.p { v => v.text("The numbers did not load") }
+            v.button("again", "Try again", .Refresh, class: "line")
+        }
+        return
+    }
+    let data = s.stats.value() ?? empty
+    v.section(class: if !ready { "stats waiting" } else if s.stats.is_previous() { "stats old" } else { "stats" }, label: "Visits") { v =>
+        v.aria(.Busy(!ready || s.stats.is_previous()))
+        v.div(class: "figures") { v =>
+            draw_figure("Visits", if ready { number(data.visits) } else { "–" }, mut v)
+            draw_figure("Visitors", if ready { number(data.visitors) } else { "–" }, mut v)
+            draw_figure("Change", if ready { change(data.visits, data.before) } else { "–" }, mut v)
+        }
+        draw_chart(s, data, mut v)
+        v.div(class: "lists") { v =>
+            draw_list("Sources", "source", data.source, ready, mut v)
+            if with_links { draw_list("Links", "links", data.links, ready, mut v) }
+            draw_list("Campaigns", "campaign", data.campaign, ready, mut v)
+            draw_list("Content", "content", data.content, ready, mut v)
+            draw_list("Referrers", "referrer", data.referrer, ready, mut v)
+            draw_list("Countries", "country", data.country, ready, mut v)
+            draw_list("Devices", "device", data.device, ready, mut v)
+            draw_list("Browsers", "browser", data.browser, ready, mut v)
+            draw_list("Systems", "system", data.system, ready, mut v)
+        }
+    }
+}
+
+/// Name of one bar: an hour, a day or a week.
+pub fn step_name(d: core.Stats, i: u64) -> str {
+    let at = d.start + i.to_i64() * d.step
+    let day = core.day_at(at, d.tz)
+    if d.step < core.DAY_MS {
+        let h = core.hour_at(at, d.tz)
+        return "${core.short_day(day)}, ${if h < 10 { "0" } else { "" }}$h:00"
+    }
+    if d.step > core.DAY_MS { "Week of ${core.show_day(day)}" } else { core.show_day(day) }
+}
+
+priv fn visits_text(n: u64) -> str { if n == 1u64 { "1 visit" } else { "${number(n)} visits" } }
+
+priv fn draw_chart(s: State, d: core.Stats, mut v: web.View<Msg>) {
+    let count = d.series.len()
+    let top: u64 = 1u64
+    for i in 0..count { top = std.num.max(top, d.series[i]) }
+    let at = if s.picked > 0u64 && s.picked <= count { s.picked - 1u64 } else if count > 0u64 { count - 1u64 } else { 0u64 }
+    v.div(class: "chart") { v =>
+        v.p(class: "readout") { v =>
+            v.span { v => v.text(if count > 0u64 { step_name(d, at) } else { " " }) }
+            v.el("b") { v => v.text(if count > 0u64 { visits_text(d.series[at]) } else { " " }) }
+        }
+        v.div(key: "bars", class: "bars", role: "slider", label: "Visits over time", tab: .Yes) { v =>
+            v.aria(.Other("valuemin", "1"))
+            v.aria(.Other("valuemax", "${std.num.max(count, 1u64)}"))
+            v.aria(.Other("valuenow", "${at + 1u64}"))
+            if count > 0u64 { v.aria(.Other("valuetext", "${step_name(d, at)}: ${visits_text(d.series[at])}")) }
+            v.on(web.KEY_DOWN) { e =>
+                if count == 0u64 { .None }
+                else if e.key == "ArrowLeft" { .Some(.Pick(if at > 0u64 { at } else { 1u64 })) }
+                else if e.key == "ArrowRight" { .Some(.Pick(std.num.min(at + 2u64, count))) }
+                else { .None }
+            }
+            for i in 0..count {
+                let key = "b$i"
+                v.span(key: key, class: if i == at { "col on" } else { "col" }) { v =>
+                    v.on(web.POINTER_MOVE) { _ => .Some(.Pick(i + 1u64)) }
+                    v.on(web.POINTER_DOWN) { _ => .Some(.Pick(i + 1u64)) }
+                    v.el("i") { v => v.attr("style", "--n:${share(d.series[i], top)}%") }
+                }
+            }
+        }
+        v.p(class: "ends") { v =>
+            v.span { v => v.text(if count > 0u64 { step_name(d, 0u64) } else { " " }) }
+            v.span { v => v.text(if count > 0u64 { step_name(d, count - 1u64) } else { " " }) }
+        }
+    }
+}
+
+/// Percent, and never zero for something that is there.
+pub fn share(n: u64, top: u64) -> u64 {
+    if n == 0u64 || top == 0u64 { 0u64 } else { std.num.max(n * 100u64 / top, 1u64) }
+}
+
+priv fn row_name(id: str, name: str) -> str { if id == "country" { country_name(name) } else { name.clone() } }
+
+priv fn draw_row(id: str, c: core.Count, top: u64, mut v: web.View<Msg>) {
+    v.li(class: "row") { v =>
+        v.span(class: "what", title: row_name(id, c.name)) { v =>
+            if id == "links" { v.link("/dashboard/links/${c.name}") { v => v.text(c.name) } } else { v.text(row_name(id, c.name)) }
+        }
+        v.span(class: "track") { v => v.el("i") { v => v.attr("style", "--n:${share(c.visits, top)}%") } }
+        v.span(class: "count") { v => v.text(number(c.visits)) }
+    }
+}
+
+priv fn draw_list(title: str, id: str, items: [core.Count], ready: bool, mut v: web.View<Msg>) {
+    let top = if items.len() > 0u64 { items[0u64].visits } else { 1u64 }
+    let key = "l-$id"
+    let every = "All: $title"
+    v.section(key: key, class: "list", label: title) { v =>
+        v.header { v =>
+            v.h2 { v => v.text(title) }
+            if items.len() > LIST_ROWS { v.button("all", "All", .Full(id.clone()), class: "plain", label: every) }
+        }
+        v.ul { v =>
+            for i in 0..std.num.min(items.len(), LIST_ROWS) { draw_row(id, items[i], top, mut v) }
+            if items.len() == 0u64 && ready { v.li(class: "empty") { v => v.text("None yet") } }
+        }
+    }
+}
+
+// ── Links ────────────────────────────────────────────────────────────────────
+
+priv fn short(s: State, slug: str) -> str { "${s.host}/$slug" }
+
+/// `https://` stays out of what people read.
+priv fn bare(url: str) -> str {
+    if url.starts_with("https://") { url[8u64..url.len()].clone() } else { url.clone() }
+}
+
+/// Empty when the link works.
+priv fn trouble_of(l: core.Link, now: i64) -> str {
+    if l.paused { "Paused" } else if l.expires > 0 && l.expires <= now { "Ended" } else { "" }
+}
+
+priv fn draw_copy(text: str, label: str, what: str, class: str, mut v: web.View<Msg>) {
+    v.el("button", class: class, label: what) { v =>
+        v.attr("type", "button")
+        v.tap(.Copy { text: text.clone(), done: "Copied" })
+        v.text(label)
+    }
+}
+
+priv fn draw_links(s: State, mut v: web.View<Msg>) {
+    draw_title("Links", mut v)
+    v.div(class: "bar") { v =>
+        v.field("search", "Search links", s.search, kind: .Search, placeholder: "Search", class: "input search", autocomplete: "off") { move q => .Search(move q) }
+        v.div(class: "tabs", role: "group", label: "Order") { v =>
+            v.el("button", key: "new-first", class: "tab") { v =>
+                v.attr("type", "button")
+                v.aria(.Pressed(!s.by_visits))
+                v.on_click(.ByVisits(false))
+                v.text("Newest")
+            }
+            v.el("button", key: "top-first", class: "tab") { v =>
+                v.attr("type", "button")
+                v.aria(.Pressed(s.by_visits))
+                v.on_click(.ByVisits(true))
+                v.text("Most visits")
+            }
+        }
+    }
+    let .Some(list) = s.links.value() else {
+        if s.links.state() is .Failed { .. } {
+            v.div(class: "none") { v =>
+                v.p { v => v.text("The links did not load") }
+                v.button("again", "Try again", .Refresh, class: "line")
+            }
+        } else {
+            v.div(class: "links waiting") { v => v.aria(.Busy(true)) }
+        }
+        return
+    }
+    if list.links.is_empty() {
+        v.div(class: "none") { v =>
+            v.p { v => v.text("No links yet") }
+            v.button("first", "New link", .New, class: "line")
+        }
+        return
+    }
+    let order = shown_links(s, list)
+    if order.is_empty() {
+        v.div(class: "none") { v => v.p { v => v.text("No link matches") } }
+        return
+    }
+    let many = if s.all { order.len() } else { std.num.min(order.len(), LINK_ROWS) }
+    v.ul(class: "links") { v =>
+        for k in 0..many {
+            let l = list.links[order[k]]
+            v.li(key: l.slug, class: "link") { v =>
+                v.div(class: "words") { v =>
+                    v.p(class: "slug") { v =>
+                        v.link("/dashboard/links/${l.slug}") { v => v.text("/${l.slug}") }
+                        let state = trouble_of(l, list.now)
+                        if !state.is_empty() { v.span(class: "tag") { v => v.text(state) } }
+                    }
+                    v.p(class: "url", title: l.url) { v => v.text(if l.note.is_empty() { bare(l.url) } else { l.note }) }
+                }
+                v.span(class: "count") { v => v.text(visits_text(l.visits)) }
+                draw_copy("https://${short(s, l.slug)}", "Copy", "Copy ${short(s, l.slug)}", "line copy", mut v)
+            }
+        }
+    }
+    if many < order.len() { v.button("more", "Show all ${number(order.len())}", .All, class: "line more") }
+}
+
+priv fn draw_link(s: State, slug: str, mut v: web.View<Msg>) {
+    let found = find(s, slug)
+    if s.links.value().is_some() && found.is_none() { draw_missing("There is no link with this name", mut v); return }
+    draw_title("/$slug", mut v)
+    let l = found ?? core.Link { slug: slug.clone() }
+    let now = match s.links.value() { .Some(list) => list.now, .None => 0 }
+    let tz = match s.links.value() { .Some(list) => list.tz, .None => 0 }
+    let busy = s.work != Work.None || s.links.value().is_none()
+    let address = "https://${short(s, slug)}"
+    v.section(class: "about", label: "Link") { v =>
+        v.div(class: "facts") { v =>
+            v.p(class: "goes") { v =>
+                if l.url.is_empty() { v.text(" ") } else {
+                    v.link(l.url, class: "red") { v =>
+                        v.attr("target", "_blank")
+                        v.attr("rel", "noopener noreferrer")
+                        v.text(bare(l.url))
+                    }
+                }
+            }
+            v.p(class: "note") { v =>
+                let state = trouble_of(l, now)
+                if !state.is_empty() { v.span(class: "tag") { v => v.text(state) } }
+                v.span { v =>
+                    v.text(if !l.note.is_empty() { l.note.clone() } else if l.created > 0 { "Made ${core.show_day(core.day_at(l.created, tz))}" } else { " " })
+                }
+                if l.expires > now { v.span { v => v.text("Until ${core.show_day(core.day_at(l.expires - 1, tz))}") } }
+            }
+            v.div(class: "acts") { v =>
+                draw_copy(address, "Copy link", "Copy ${short(s, slug)}", "solid copylink", mut v)
+                v.button("edit", "Edit", .Edit(slug.clone()), class: "line", disabled: busy)
+                v.button("pause", if l.paused { "Resume" } else { "Pause" }, .Pause(slug.clone()), class: "line pause", disabled: busy)
+                v.button("remove", "Delete", .AskDelete(slug.clone()), class: "line", disabled: busy)
+            }
+            draw_trouble(if s.deleting.is_empty() && !s.editor.open { s.trouble.clone() } else { "" }, mut v)
+            v.h2 { v => v.text("Copy for") }
+            v.div(class: "places") { v =>
+                for i in 0..PLACES.len() {
+                    let (name, source) = PLACES[i]
+                    draw_copy("$address?s=$source", name, "Copy for $name", "line copy", mut v)
+                }
+            }
+        }
+        v.el("a", class: "qr", label: "Save the QR code") { v =>
+            v.attr("href", "/api/links/$slug/qr.svg")
+            v.attr("download", "$slug.svg")
+            v.el("img") { v =>
+                v.attr("src", "/api/links/$slug/qr.svg")
+                v.attr("alt", "QR code for ${short(s, slug)}")
+                v.attr("width", "176")
+                v.attr("height", "176")
+            }
+            v.span { v => v.text("Save QR") }
+        }
+    }
+    draw_range(s, mut v)
+    draw_stats(s, false, mut v)
+}
+
+// ── Dialogs ──────────────────────────────────────────────────────────────────
+
+priv fn draw_dialog(title: str, mut v: web.View<Msg>, body: (mut web.View<Msg>) -> ()) {
+    v.div(class: "over") { v =>
+        v.div(class: "shade") { v => v.on_click(.Close) }
+        v.div(class: "dialog", role: "dialog", label: title) { v =>
+            v.aria(.Other("modal", "true"))
+            v.h2 { v => v.text(title) }
+            body(mut v)
+        }
+    }
+}
+
+priv struct Field { key: str, name: str, value: str, problem: str, kind: Kind = .Text, hint: str = "" }
+
+@derive(Copy, Eq)
+priv enum Kind { Text, Address, Date }
+
+/// A text field. `view.field` cannot switch off capital letters or pick the keyboard, which addresses need on a phone.
+priv fn draw_input(f: Field, mut v: web.View<Msg>, send: (move str) -> Msg) {
+    v.label { v =>
+        v.span(class: "name") { v => v.text(f.name) }
+        v.el("input", key: f.key, class: "input", label: f.name) { v =>
+            v.attr("type", if f.kind == Kind.Date { "date" } else { "text" })
+            v.attr("name", f.key)
+            v.attr("autocomplete", "off")
+            if f.kind == Kind.Address {
+                v.attr("inputmode", "url")
+                v.attr("autocapitalize", "none")
+                v.attr("spellcheck", "false")
+            }
+            if !f.hint.is_empty() { v.attr("placeholder", f.hint) }
+            v.aria(.Invalid(!f.problem.is_empty()))
+            v.value(f.value)
+            v.on(web.INPUT) { e => if e.composing { .None } else { .Some(send(e.value.clone())) } }
+        }
+        v.span(class: "problem", role: "alert") { v => v.text(f.problem) }
+    }
+}
+
+priv fn bad(e: Editor, name: str) -> str { if e.problem.field == name { e.problem.message.clone() } else { "" } }
+
+priv fn draw_editor(s: State, mut v: web.View<Msg>) {
+    let e = s.editor
+    draw_dialog(if e.old.is_empty() { "New link" } else { "Edit /${e.old}" }, mut v) { v =>
+        v.form("editor", "/dashboard", { move _f => .Save }) { v =>
+            draw_input(Field { key: "url", name: "Goes to", value: e.url.clone(), problem: bad(e, "url"), kind: .Address, hint: "https://" }, mut v) { move x => .EditUrl(move x) }
+            draw_input(Field { key: "slug", name: "${s.host}/", value: e.slug.clone(), problem: bad(e, "slug"), kind: .Address, hint: "random" }, mut v) { move x => .EditSlug(move x) }
+            draw_input(Field { key: "note", name: "Note", value: e.note.clone(), problem: bad(e, "note") }, mut v) { move x => .EditNote(move x) }
+            draw_input(Field { key: "until", name: "Last day", value: e.until.clone(), problem: bad(e, "until"), kind: .Date }, mut v) { move x => .EditUntil(move x) }
+            v.label(class: "check") { v =>
+                v.checkbox("pass", "Pass tags on to the page", e.pass_tags) { on => .EditPass(on) }
+                v.span { v => v.text("Pass tags on to the page") }
+            }
+            if !e.old.is_empty() {
+                v.label(class: "check") { v =>
+                    v.checkbox("paused", "Paused", e.paused) { on => .EditPaused(on) }
+                    v.span { v => v.text("Paused") }
+                }
+            }
+            draw_trouble(bad(e, ""), mut v)
+            v.div(class: "acts") { v =>
+                v.submit(if s.work == Work.Save { "Saving" } else { "Save" }, class: "solid", disabled: s.work != Work.None)
+                v.button("cancel", "Cancel", .Close, class: "line")
+            }
+        }
+    }
+}
+
+priv fn draw_delete(s: State, mut v: web.View<Msg>) {
+    draw_dialog("Delete /${s.deleting}?", mut v) { v =>
+        v.p { v => v.text("The link stops working and its visits are deleted.") }
+        draw_trouble(s.trouble, mut v)
+        v.div(key: "delete", class: "acts") { v =>
+            v.button("keep", "Keep", .Close, class: "line")
+            v.button("yes", if s.work == Work.Delete { "Deleting" } else { "Delete" }, .Delete, class: "solid", disabled: s.work != Work.None)
+        }
+    }
+}
+
+priv fn draw_full(s: State, mut v: web.View<Msg>) {
+    let empty = core.Stats {}
+    let d = s.stats.value() ?? empty
+    let id = s.full.clone()
+    let (title, items) = if id == "source" { ("Sources", d.source.clone()) }
+        else if id == "links" { ("Links", d.links.clone()) }
+        else if id == "campaign" { ("Campaigns", d.campaign.clone()) }
+        else if id == "content" { ("Content", d.content.clone()) }
+        else if id == "referrer" { ("Referrers", d.referrer.clone()) }
+        else if id == "country" { ("Countries", d.country.clone()) }
+        else if id == "device" { ("Devices", d.device.clone()) }
+        else if id == "browser" { ("Browsers", d.browser.clone()) }
+        else { ("Systems", d.system.clone()) }
+    let top = if items.len() > 0u64 { items[0u64].visits } else { 1u64 }
+    draw_dialog(title, mut v) { v =>
+        v.ul(class: "list full") { v => for i in 0..items.len() { draw_row(id, items[i], top, mut v) } }
+        v.div(key: "full", class: "acts") { v => v.button("close", "Close", .Close, class: "line") }
+    }
+}

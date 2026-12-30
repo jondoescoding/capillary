@@ -1,0 +1,65 @@
+namespace ui
+
+priv fn tell(mut s: State, move msg: Msg) -> web.Cmds<Msg> {
+    let c = web.Cmds.new<Msg>()
+    on(mut s, move msg, mut c)
+    c
+}
+
+priv fn html(s: State) -> str { web.render_view<Msg> { v => draw(s, mut v) } }
+
+test "addresses and pages match both ways" {
+    assert route_of("/dashboard") == Route.Overview && route_of("/dashboard/") == Route.Overview
+    assert route_of("/dashboard/links?x=1") == Route.Links
+    assert route_of("/dashboard/links/artery#a") == Route.Link("artery")
+    assert route_of("/dashboard/links/a b") == Route.Missing && route_of("/dashboard/other") == Route.Missing
+    assert route_of(route_path(.Link("a-b"))) == Route.Link("a-b")
+}
+
+test "numbers people read" {
+    assert number(0u64) == "0" && number(999u64) == "999" && number(1000u64) == "1,000" && number(1234567u64) == "1,234,567"
+    assert change(124u64, 100u64) == "+24%" && change(50u64, 100u64) == "-50%" && change(1u64, 0u64) == "–" && change(100u64, 100u64) == "0%"
+    assert change(100000u64, 1u64) == "+999%"
+    assert share(0u64, 9u64) == 0u64 && share(1u64, 1000u64) == 1u64 && share(5u64, 10u64) == 50u64
+    assert country_name("JM") == "Jamaica" && country_name("US") == "United States" && country_name("T1") == "Unknown" && country_name("") == "Unknown"
+}
+
+test "names of hours, days and weeks" {
+    let d = core.Stats { start: 1799384400000, step: 3600000, tz: -300 }
+    assert step_name(d, 0u64) == "8 Jan, 00:00" && step_name(d, 13u64) == "8 Jan, 13:00"
+    d.step = core.DAY_MS
+    assert step_name(d, 1u64) == "9 Jan 2027"
+    d.step = 7 * core.DAY_MS
+    assert step_name(d, 0u64) == "Week of 8 Jan 2027"
+}
+
+test "a signed-out reader sees only the door" {
+    let s = init(Props { path: "/dashboard/links", host: "go.example.com" })
+    assert html(s).contains("Site token") && !html(s).contains("New link")
+    s.signed_in = true
+    assert html(s).contains("New link")
+}
+
+test "the form is checked before anything is sent" {
+    let s = init(Props { host: "go.example.com", signed_in: true })
+    let _ = tell(mut s, .New)
+    let _ = tell(mut s, .Save)
+    assert s.editor.problem.field == "url" && s.work == Work.None
+    let _ = tell(mut s, .EditUrl("example.com"))
+    let _ = tell(mut s, .EditSlug("a b"))
+    let _ = tell(mut s, .Save)
+    assert s.editor.problem.field == "slug" && s.work == Work.None
+    let _ = tell(mut s, .EditSlug("Good"))
+    let _ = tell(mut s, .Save)
+    assert s.work == Work.Save && s.editor.problem == core.Problem {}
+    // A second tap does not send it twice.
+    let first = s.request
+    let _ = tell(mut s, .Save)
+    assert s.request == first
+}
+
+test "text from visitors is written as text" {
+    let s = init(Props { path: "/dashboard/links/x", signed_in: true })
+    s.editor = Editor { open: true, note: "\"><script>" }
+    assert !html(s).contains("<script>")
+}

@@ -1,0 +1,87 @@
+/// What `worker/index.js` sends in and runs for us. Both sides are JSON.
+namespace edge
+
+/// One request, with the facts that only the runtime knows.
+@derive(std.Json, Eq, Show, Default)
+pub struct Ask {
+    pub method: str = "GET"
+    pub path: str = "/"
+    pub query: str = ""
+    pub host: str = ""
+    pub origin: str = ""
+    pub fetch_site: str = ""
+    /// `prefetch` when a browser opens the link before anyone taps it.
+    pub purpose: str = ""
+    pub referrer: str = ""
+    pub agent: str = ""
+    pub country: str = ""
+    pub city: str = ""
+    /// Minutes east of UTC where the visitor is.
+    pub tz: i64 = 0
+    pub now: i64 = 0
+    /// Random bytes in hex.
+    pub random: str = ""
+    /// A code for this person that changes every day.
+    pub visitor: str = ""
+    /// Signed in, by cookie or by token.
+    pub signed_in: bool = false
+    /// Signed in by token, so no other site can have sent it.
+    pub by_token: bool = false
+    pub body: str = ""
+    /// Folder name of this build's files.
+    pub build: str = ""
+    /// Where the bare domain goes.
+    pub home: str = ""
+}
+
+@derive(std.Json, Eq, Show, Default)
+pub struct Query {
+    pub sql: str = ""
+    pub args: Vec<str> = []
+}
+
+/// With `queries`, the runtime runs them in one transaction and calls `answer` with the first cell of each
+/// (empty when there is no row). Otherwise it is the response.
+@derive(std.Json, Eq, Show, Default)
+pub struct Action {
+    pub queries: Vec<Query> = []
+    /// Name for a spare copy of the results, used when the database does not answer.
+    pub spare: str = ""
+    pub status: u32 = 200
+    pub kind: str = ""
+    pub location: str = ""
+    pub body: str = ""
+    /// What happened, for the log.
+    pub event: str = ""
+}
+
+pub fn Action.json(status: u32, move body: str, event: str) -> Action {
+    Action { status, kind: "application/json; charset=utf-8", body: move body, event: event.clone() }
+}
+
+pub fn Action.problem(status: u32, field: str, message: str) -> Action {
+    let p = core.Problem { field: field.clone(), message: message.clone() }
+    Action.json(status, std.json.encode(p), "refused")
+}
+
+pub fn Action.redirect(status: u32, location: str, event: str) -> Action {
+    Action { status, location: location.clone(), event: event.clone() }
+}
+
+pub fn Action.ask(move queries: Vec<Query>, event: str) -> Action {
+    Action { queries: move queries, event: event.clone() }
+}
+
+/// `handle` starts a request, `answer` brings the results, and `schema` asks for the tables.
+@derive(std.Json, Eq, Show, Default)
+pub struct Call {
+    pub step: str = "handle"
+    pub ask: Ask = Ask {}
+    pub results: Vec<str> = []
+}
+
+pub fn run(text: str) -> str {
+    let call = std.json.decode<Call>(text) catch { std.json.Bad { .. } => { return std.json.encode(Action.problem(500u32, "", "The request was not understood.")) } }
+    if call.step == "schema" { return std.json.encode(Action { body: SCHEMA }) }
+    std.json.encode(if call.step == "answer" { answer(call.ask, call.results) } else { handle(call.ask) })
+}

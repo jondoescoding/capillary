@@ -1,0 +1,198 @@
+/// Routes. `handle` gets the request; when it needs the database, `answer` gets the request again with the results.
+namespace edge
+
+priv enum Page {
+    Home
+    Dashboard
+    Robots
+    Api(str)
+    Open(str)
+    Missing
+}
+
+priv fn page_of(path: str) -> Page {
+    if path == "/" { return .Home }
+    if path == "/robots.txt" { return .Robots }
+    if path == "/dashboard" || path.starts_with("/dashboard/") { return .Dashboard }
+    if path.starts_with("/api/") { return .Api(path[5u64..path.len()].clone()) }
+    let end = if path.ends_with("/") { path.len() - 1u64 } else { path.len() }
+    let slug = core.lower(path[1u64..end].clone())
+    if core.slug_error(slug).is_empty() { .Open(slug) } else { .Missing }
+}
+
+pub fn handle(a: Ask) -> Action {
+    match page_of(a.path) {
+        .Home => Action.redirect(302u32, if a.home.is_empty() { "/dashboard" } else { a.home }, "home"),
+        .Dashboard => dashboard(a),
+        // Link previews need the redirects, so only the dashboard is closed to robots.
+        .Robots => Action { kind: "text/plain; charset=utf-8", body: "User-agent: *\nDisallow: /dashboard\nDisallow: /api/\n", event: "robots" },
+        .Api(rest) => api(a, rest),
+        .Open(slug) => open(a, slug),
+        .Missing => notice(a, 404u32, "There is no link here", "missing"),
+    }
+}
+
+pub fn answer(a: Ask, results: [str]) -> Action {
+    match page_of(a.path) {
+        .Api(rest) => api_answer(a, rest, results),
+        .Open(slug) => open_answer(a, results),
+        _ => notice(a, 404u32, "There is no link here", "missing"),
+    }
+}
+
+// ── Short links ──────────────────────────────────────────────────────────────
+
+priv fn clip(s: str, max: u64) -> str {
+    let t = s.trim()
+    if t.len() <= max { return t }
+    t[0u64..t.floor_char_boundary(max)].clone()
+}
+
+/// `?s=linkedin` is the short way to write `?utm_source=linkedin`.
+priv fn tag(form: web.Form, name: str) -> str {
+    let long = form.get("utm_$name") ?? ""
+    if long.is_empty() && name == "source" { clip(form.get("s") ?? "", 100u64) } else { clip(long, 100u64) }
+}
+
+priv fn open(a: Ask, slug: str) -> Action {
+    if a.method != "GET" && a.method != "HEAD" { return notice(a, 405u32, "This address only opens links", "refused") }
+    let queries: Vec<Query> = [find_link(slug)]
+    if a.method == "GET" {
+        let form = web.Form.from_urlencoded(a.query)
+        let v = core.read_visitor(a.agent)
+        let click = Click {
+            visitor: a.visitor.clone(),
+            bot: v.bot || core.lower(a.purpose).contains("prefetch"),
+            source: core.source_of(tag(form, "source"), v.app, a.referrer),
+            campaign: core.lower(tag(form, "campaign")),
+            content: tag(form, "content"),
+            referrer: clip(core.host_of(a.referrer), 100u64),
+            country: clip(a.country, 2u64),
+            city: clip(a.city, 60u64),
+            device: v.device.clone(),
+            browser: v.browser.clone(),
+            system: v.system.clone(),
+        }
+        for q in move save_click(slug, a.now, a.random, click) { queries.push(move q) }
+    }
+    Action { queries: move queries, spare: slug.clone(), event: "open" }
+}
+
+/// The tags to hand on. `s` is ours, so the other site gets its long name.
+priv fn tags_to_pass(query: str) -> str {
+    let out = ""
+    let parts = query.split("&")
+    for i in 0..parts.len() {
+        let part = if parts[i].starts_with("s=") { "utm_source=${parts[i][2u64..parts[i].len()]}" } else { parts[i].clone() }
+        if !part.starts_with("utm_") { continue }
+        if !out.is_empty() { out.push("&") }
+        out.push(part)
+    }
+    out
+}
+
+priv fn open_answer(a: Ask, results: [str]) -> Action {
+    if results.len() == 0u64 || results[0u64].is_empty() { return notice(a, 404u32, "There is no link here", "missing") }
+    let link = std.json.decode<core.Link>(results[0u64]) catch { std.json.Bad { .. } => { return notice(a, 500u32, "This link did not load. Try again", "failed") } }
+    if link.paused { return notice(a, 410u32, "This link is paused", "paused") }
+    // Checked here too: a spare copy can be older than the end of the link.
+    if link.expires > 0 && link.expires <= a.now { return notice(a, 410u32, "This link has ended", "ended") }
+    let to = if link.pass_tags { core.with_query(link.url, tags_to_pass(a.query)) } else { link.url }
+    Action.redirect(302u32, to, "opened")
+}
+
+// ── API ──────────────────────────────────────────────────────────────────────
+
+/// `links/artery` gives `artery`.
+priv fn link_name(rest: str) -> Option<str> {
+    if !rest.starts_with("links/") { return .None }
+    let name = core.lower(rest[6u64..rest.len()].clone())
+    if core.slug_error(name).is_empty() { .Some(name) } else { .None }
+}
+
+priv fn api(a: Ask, rest: str) -> Action {
+    if rest == "session" && a.method == "GET" {
+        return Action.json(200u32, if a.signed_in { "{\"signed_in\":true}" } else { "{\"signed_in\":false}" }, "session")
+    }
+    if !a.signed_in { return Action.problem(401u32, "", "Sign in first.") }
+    if a.method != "GET" && !a.by_token && !web.check_csrf(a.origin, a.fetch_site, "https://${a.host}") && !web.check_csrf(a.origin, a.fetch_site, "http://${a.host}") {
+        return Action.problem(403u32, "", "This request came from another site.")
+    }
+    if rest == "links" {
+        if a.method == "GET" { return Action.ask([list_links(a.now, a.tz)], "list") }
+        if a.method == "POST" { return create(a) }
+        return Action.problem(405u32, "", "Use GET or POST here.")
+    }
+    if rest == "stats" && a.method == "GET" { return ask_stats(a) }
+    if rest.ends_with("/qr.svg") && a.method == "GET" {
+        if link_name(rest[0u64..rest.len() - 7u64]) is .Some(slug) { return qr_picture(a, slug) }
+    }
+    if link_name(rest) is .Some(slug) {
+        if a.method == "GET" { return Action.ask([find_link(slug)], "read") }
+        if a.method == "PUT" { return update(a, slug) }
+        if a.method == "DELETE" { return Action.ask(delete_link(slug), "delete") }
+        return Action.problem(405u32, "", "Use GET, PUT or DELETE here.")
+    }
+    Action.problem(404u32, "", "There is nothing at this address.")
+}
+
+/// Checks a link that someone sent. `Err` is the answer that refuses it.
+priv fn check_link(a: Ask) -> Result<Row, Action> {
+    let input = std.json.decode<core.LinkInput>(a.body) catch { _ => { return .Err(Action.problem(400u32, "", "Send the link as JSON.")) } }
+    let typed = core.lower(input.slug.trim())
+    let slug = if typed.is_empty() { core.random_slug(a.random) } else { typed }
+    let bad_slug = core.slug_error(slug)
+    if !bad_slug.is_empty() { return .Err(Action.problem(422u32, "slug", bad_slug)) }
+    let url = core.tidy_url(input.url)
+    let bad_url = core.url_error(url, a.host)
+    if !bad_url.is_empty() { return .Err(Action.problem(422u32, "url", bad_url)) }
+    let note = input.note.trim()
+    if note.len() > core.NOTE_MAX { return .Err(Action.problem(422u32, "note", "Use 200 characters or fewer.")) }
+    let expires: i64 = 0
+    if !input.until.trim().is_empty() {
+        let .Some(day) = core.parse_day(input.until.trim()) else { return .Err(Action.problem(422u32, "until", "Write the date as YYYY-MM-DD.")) }
+        expires = core.end_of_day(day, a.tz)
+    }
+    .Ok(Row { slug, url, note, expires, paused: input.paused, pass_tags: input.pass_tags })
+}
+
+priv fn create(a: Ask) -> Action {
+    match check_link(a) {
+        .Ok(row) => Action.ask([insert_link(row, a.now)], "create"),
+        .Err(refusal) => refusal,
+    }
+}
+
+priv fn update(a: Ask, slug: str) -> Action {
+    match check_link(a) {
+        .Ok(row) => Action.ask([find_link(slug), update_link(slug, row)], "update"),
+        .Err(refusal) => refusal,
+    }
+}
+
+priv fn ask_stats(a: Ask) -> Action {
+    let form = web.Form.from_urlencoded(a.query)
+    let .Some(span) = span_of(form.get("range") ?? "30d", a.now, a.tz) else {
+        return Action.problem(422u32, "range", "Use 24h, 7d, 30d, 90d or 1y.")
+    }
+    Action.ask([stats(span, a.now, a.tz, core.lower(form.get("link") ?? ""), form.get("bots") == .Some("1"))], "stats")
+}
+
+priv fn qr_picture(a: Ask, slug: str) -> Action {
+    let .Some(code) = core.qr("https://${a.host}/$slug") else { return Action.problem(422u32, "slug", "This link is too long for a QR code.") }
+    Action { kind: "image/svg+xml", body: core.qr_svg(code), event: "qr" }
+}
+
+priv fn api_answer(a: Ask, rest: str, results: [str]) -> Action {
+    let first = if results.len() > 0u64 { results[0u64].clone() } else { "" }
+    if rest == "links" && a.method == "POST" {
+        if first.is_empty() { return Action.problem(409u32, "slug", "Another link has this name.") }
+        return Action.json(201u32, first, "created")
+    }
+    if rest == "links" || rest == "stats" { return Action.json(200u32, first, rest) }
+    let last = if results.len() > 0u64 { results[results.len() - 1u64].clone() } else { "" }
+    if first.is_empty() && last.is_empty() { return Action.problem(404u32, "", "There is no link with this name.") }
+    if a.method == "PUT" && last.is_empty() { return Action.problem(409u32, "slug", "Another link has this name.") }
+    if a.method == "DELETE" { return Action { status: 204u32, event: "deleted" } }
+    Action.json(200u32, last, if a.method == "PUT" { "updated" } else { "read" })
+}

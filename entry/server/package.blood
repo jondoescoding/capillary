@@ -1,0 +1,8 @@
+/// The Worker's logic as one WebAssembly file.
+Package {
+    name: "server"
+    src: "."
+    caps: []
+    ffi: Ffi { symbols: ["cap_call"] }
+    deps: [Dep { name: "edge" }]
+}

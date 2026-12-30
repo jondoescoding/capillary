@@ -1,0 +1,102 @@
+/// Link names and addresses.
+namespace core
+
+pub const SLUG_MAX: u64 = 64u64
+pub const URL_MAX: u64 = 2048u64
+pub const NOTE_MAX: u64 = 200u64
+
+/// Letters and digits that people do not mix up when they read them aloud.
+const ALPHABET: str = "23456789abcdefghjkmnpqrstuvwxyz"
+
+pub fn lower(s: str) -> str { std.text.ascii_lower_str(s) }
+
+/// Names the Worker needs for itself.
+pub fn is_reserved(slug: str) -> bool {
+    slug == "dashboard" || slug == "api" || slug == "_" || slug == "robots.txt" || slug == "favicon.ico"
+}
+
+/// What is wrong with a link name, or `""`.
+pub fn slug_error(slug: str) -> str {
+    if slug.is_empty() { return "Enter a name." }
+    if slug.len() > SLUG_MAX { return "Use 64 characters or fewer." }
+    for i in 0..slug.len() {
+        let b = slug.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+        if !ok { return "Use letters, digits, - and _ only." }
+    }
+    if is_reserved(slug) { return "Capillary uses this name itself. Pick another." }
+    ""
+}
+
+/// Six characters from random bytes.
+pub fn random_slug(random: str) -> str {
+    let out = ""
+    let n = ALPHABET.len()
+    let i: u64 = 0u64
+    while out.len() < 6u64 && i + 1u64 < random.len() {
+        let v = hex_value(random.byte(i)) * 16u64 + hex_value(random.byte(i + 1u64))
+        // 248 = 8 * 31: larger bytes would make some letters more likely.
+        if v < 248u64 {
+            let at = v % n
+            out.push(ALPHABET[at..at + 1u64])
+        }
+        i += 2u64
+    }
+    out
+}
+
+priv fn hex_value(b: u8) -> u64 {
+    if b >= '0' && b <= '9' { return (b - '0').to_u64() }
+    if b >= 'a' && b <= 'f' { return (b - 'a').to_u64() + 10u64 }
+    if b >= 'A' && b <= 'F' { return (b - 'A').to_u64() + 10u64 }
+    0u64
+}
+
+/// The host of an `http(s)` address, in lower case and without the port, or `""`.
+pub fn host_of(url: str) -> str {
+    let low = lower(url)
+    let start: u64 = if low.starts_with("https://") { 8u64 } else if low.starts_with("http://") { 7u64 } else { return "" }
+    let end = start
+    while end < low.len() && low.byte(end) != '/' && low.byte(end) != '?' && low.byte(end) != '#' && low.byte(end) != '\\' { end += 1u64 }
+    let authority = low[start..end]
+    let from: u64 = 0u64
+    for i in 0..authority.len() { if authority.byte(i) == '@' { from = i + 1u64 } }
+    let to = authority.len()
+    for i in from..authority.len() { if authority.byte(i) == ':' && to == authority.len() { to = i } }
+    authority[from..to].clone()
+}
+
+/// What is wrong with the address a link opens, or `""`. `own_host` stops a link that opens itself.
+pub fn url_error(url: str, own_host: str) -> str {
+    if url.is_empty() { return "Enter an address." }
+    if url.len() > URL_MAX { return "Use 2,048 characters or fewer." }
+    for i in 0..url.len() {
+        let b = url.byte(i)
+        if b <= ' ' || b == 127u8 { return "Remove the spaces from the address." }
+    }
+    let host = host_of(url)
+    if host.is_empty() { return "Start the address with https:// or http://." }
+    if !own_host.is_empty() && host == host_of("https://$own_host") { return "This address is on the short link site, so it can loop." }
+    ""
+}
+
+/// `github.com/a/b` typed without a scheme means https.
+pub fn tidy_url(raw: str) -> str {
+    let url = raw.trim()
+    if url.is_empty() || url.contains("://") || url.starts_with("/") { return url }
+    // `mailto:` and `javascript:` keep their scheme, so `url_error` refuses them.
+    let dot = url.find(".") ?? url.len()
+    let colon = url.find(":") ?? url.len()
+    if colon < dot || dot == url.len() { return url }
+    "https://$url"
+}
+
+/// Adds `query` to `url`, before any `#part`.
+pub fn with_query(url: str, query: str) -> str {
+    if query.is_empty() { return url.clone() }
+    let hash = url.find("#") ?? url.len()
+    let base = url[0u64..hash]
+    let rest = url[hash..url.len()]
+    let join = if !base.contains("?") { "?" } else if base.ends_with("?") || base.ends_with("&") { "" } else { "&" }
+    "$base$join$query$rest"
+}

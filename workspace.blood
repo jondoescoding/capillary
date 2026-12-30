@@ -1,0 +1,5 @@
+// Capillary: short links and click counts on Cloudflare Workers.
+Workspace {
+    toolchain: "0.0.26"
+    members: ["core", "edge", "ui", "entry/page", "entry/server"]
+}

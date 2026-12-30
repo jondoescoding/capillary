@@ -1,0 +1,136 @@
+/// The database: two tables, and answers that SQLite writes as JSON.
+namespace edge
+
+/// Runs once, when the database starts. A click is one row in time order, so it costs one write and a date range is one read.
+pub const SCHEMA: str = """
+CREATE TABLE IF NOT EXISTS links (
+  id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, url TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL, expires INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0,
+  pass_tags INTEGER NOT NULL DEFAULT 0, visits INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS clicks (
+  ts INTEGER NOT NULL, n TEXT NOT NULL, link_id INTEGER NOT NULL, visitor TEXT NOT NULL, bot INTEGER NOT NULL,
+  source TEXT NOT NULL, campaign TEXT NOT NULL, content TEXT NOT NULL, referrer TEXT NOT NULL,
+  country TEXT NOT NULL, city TEXT NOT NULL, device TEXT NOT NULL, browser TEXT NOT NULL, system TEXT NOT NULL,
+  PRIMARY KEY (ts, n)
+) WITHOUT ROWID;
+"""
+
+const LINK_JSON: str = "json_object('slug',slug,'url',url,'note',note,'created',created,'expires',expires,'paused',json(iif(paused,'true','false')),'pass_tags',json(iif(pass_tags,'true','false')),'visits',visits)"
+
+const LIVE: str = "slug=?1 AND paused=0 AND (expires=0 OR expires>CAST(?2 AS INTEGER))"
+
+priv fn flag(on: bool) -> str { if on { "1" } else { "0" } }
+
+/// Finds a link by name.
+pub fn find_link(slug: str) -> Query {
+    Query { sql: "SELECT $LINK_JSON FROM links WHERE slug=?1", args: [slug.clone()] }
+}
+
+pub fn list_links(now: i64, tz: i64) -> Query {
+    Query {
+        sql: "SELECT json_object('tz',CAST(?1 AS INTEGER),'now',CAST(?2 AS INTEGER),'links',json((SELECT json_group_array(json(j)) FROM (SELECT $LINK_JSON j FROM links ORDER BY created DESC, id DESC))))",
+        args: ["$tz", "$now"],
+    }
+}
+
+/// Fields of one visit, cut to a sane length because anyone can send them.
+pub struct Click {
+    pub visitor: str
+    pub bot: bool
+    pub source: str
+    pub campaign: str
+    pub content: str
+    pub referrer: str
+    pub country: str
+    pub city: str
+    pub device: str
+    pub browser: str
+    pub system: str
+}
+
+/// Writes nothing when the link does not work at that moment.
+pub fn save_click(slug: str, now: i64, random: str, c: Click) -> Vec<Query> {
+    let out: Vec<Query> = []
+    out.push(Query {
+        sql: "INSERT OR IGNORE INTO clicks SELECT CAST(?2 AS INTEGER),?3,id,?4,CAST(?5 AS INTEGER),?6,?7,?8,?9,?10,?11,?12,?13,?14 FROM links WHERE $LIVE",
+        args: [slug.clone(), "$now", random.clone(), c.visitor.clone(), flag(c.bot), c.source.clone(), c.campaign.clone(), c.content.clone(),
+            c.referrer.clone(), c.country.clone(), c.city.clone(), c.device.clone(), c.browser.clone(), c.system.clone()],
+    })
+    if !c.bot { out.push(Query { sql: "UPDATE links SET visits=visits+1 WHERE $LIVE", args: [slug.clone(), "$now"] }) }
+    out
+}
+
+pub struct Row {
+    pub slug: str
+    pub url: str
+    pub note: str
+    pub expires: i64
+    pub paused: bool
+    pub pass_tags: bool
+}
+
+pub fn insert_link(r: Row, now: i64) -> Query {
+    Query {
+        sql: "INSERT INTO links(slug,url,note,created,expires,paused,pass_tags) VALUES(?1,?2,?3,CAST(?4 AS INTEGER),CAST(?5 AS INTEGER),CAST(?6 AS INTEGER),CAST(?7 AS INTEGER)) ON CONFLICT(slug) DO NOTHING RETURNING $LINK_JSON",
+        args: [r.slug.clone(), r.url.clone(), r.note.clone(), "$now", "${r.expires}", flag(r.paused), flag(r.pass_tags)],
+    }
+}
+
+/// Changes nothing when another link has the new name.
+pub fn update_link(old: str, r: Row) -> Query {
+    Query {
+        sql: "UPDATE OR IGNORE links SET slug=?2,url=?3,note=?4,expires=CAST(?5 AS INTEGER),paused=CAST(?6 AS INTEGER),pass_tags=CAST(?7 AS INTEGER) WHERE slug=?1 RETURNING $LINK_JSON",
+        args: [old.clone(), r.slug.clone(), r.url.clone(), r.note.clone(), "${r.expires}", flag(r.paused), flag(r.pass_tags)],
+    }
+}
+
+pub fn delete_link(slug: str) -> Vec<Query> {
+    [
+        Query { sql: "DELETE FROM clicks WHERE link_id=(SELECT id FROM links WHERE slug=?1)", args: [slug.clone()] },
+        Query { sql: "DELETE FROM links WHERE slug=?1 RETURNING slug", args: [slug.clone()] },
+    ]
+}
+
+/// A span of equal steps that ends with the step that holds `now`.
+@derive(Copy, Eq, Show)
+pub struct Span { pub start: i64, pub step: i64, pub count: i64 }
+
+pub fn span_of(range: str, now: i64, tz: i64) -> Option<Span> {
+    let hour: i64 = 3600000
+    let day = core.day_start(now, tz)
+    if range == "24h" { return .Some(Span { start: core.hour_start(now, tz) - 23 * hour, step: hour, count: 24 }) }
+    if range == "7d" { return .Some(Span { start: day - 6 * core.DAY_MS, step: core.DAY_MS, count: 7 }) }
+    if range == "30d" { return .Some(Span { start: day - 29 * core.DAY_MS, step: core.DAY_MS, count: 30 }) }
+    if range == "90d" { return .Some(Span { start: day - 89 * core.DAY_MS, step: core.DAY_MS, count: 90 }) }
+    if range == "1y" { return .Some(Span { start: day - 363 * core.DAY_MS, step: 7 * core.DAY_MS, count: 52 }) }
+    .None
+}
+
+priv fn top(column: str) -> str {
+    "'$column',json((SELECT json_group_array(json_object('name',name,'visits',n)) FROM (SELECT $column name,COUNT(*) n FROM v WHERE $column<>'' GROUP BY 1 ORDER BY n DESC,name LIMIT 50)))"
+}
+
+/// Everything the dashboard shows for one span, as one JSON text from one read of the visits.
+pub fn stats(s: Span, now: i64, tz: i64, slug: str, bots: bool) -> Query {
+    let only = if slug.is_empty() { "" } else { " AND link_id=(SELECT id FROM links WHERE slug=?6)" }
+    let people = if bots { "" } else { " AND bot=0" }
+    let parts: Vec<str> = [
+        "'visits',(SELECT COUNT(*) FROM v)",
+        "'visitors',(SELECT COUNT(DISTINCT visitor) FROM v)",
+        // The span before, up to the same moment in it.
+        "'before',(SELECT COUNT(*) FROM clicks WHERE ts>=CAST(?1 AS INTEGER)-CAST(?2 AS INTEGER)*CAST(?3 AS INTEGER) AND ts<=CAST(?4 AS INTEGER)-CAST(?2 AS INTEGER)*CAST(?3 AS INTEGER)$people$only)",
+        "'start',CAST(?1 AS INTEGER)",
+        "'step',CAST(?2 AS INTEGER)",
+        "'tz',CAST(?5 AS INTEGER)",
+        "'series',json((SELECT json_group_array(n) FROM (SELECT COALESCE(c.n,0) n FROM steps LEFT JOIN (SELECT (ts-CAST(?1 AS INTEGER))/CAST(?2 AS INTEGER) i,COUNT(*) n FROM v GROUP BY 1) c ON c.i=steps.i ORDER BY steps.i)))",
+        "'links',json((SELECT json_group_array(json_object('name',name,'visits',n)) FROM (SELECT links.slug name,COUNT(*) n FROM v JOIN links ON links.id=v.link_id GROUP BY 1 ORDER BY n DESC,name LIMIT 50)))",
+        top("source"), top("campaign"), top("content"), top("referrer"), top("country"), top("device"), top("browser"), top("system"),
+    ]
+    let args: Vec<str> = ["${s.start}", "${s.step}", "${s.count}", "$now", "$tz"]
+    if !slug.is_empty() { args.push(slug.clone()) }
+    Query {
+        sql: "WITH RECURSIVE steps(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM steps WHERE i+1<CAST(?3 AS INTEGER)),v AS MATERIALIZED (SELECT * FROM clicks WHERE ts>=CAST(?1 AS INTEGER) AND ts<=CAST(?4 AS INTEGER)$people$only) SELECT json_object(${std.text.join(parts, ",")})",
+        args: move args,
+    }
+}
