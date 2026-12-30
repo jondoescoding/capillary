@@ -31,7 +31,7 @@ npx wrangler deploy
 npx wrangler secret put SITE_TOKEN   # 16 or more characters; this is your password
 ```
 
-Open the address that `deploy` prints, with `/dashboard` at the end.
+Open the address that `deploy` prints, with `/dashboard` at the end. A brand-new address can answer with errors for its first minute.
 
 Or let Cloudflare copy the repo and deploy it:
 
