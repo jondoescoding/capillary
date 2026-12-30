@@ -16,6 +16,10 @@ pub struct Ask {
     pub agent: str = ""
     pub country: str = ""
     pub city: str = ""
+    /// A state, parish or province.
+    pub r#region: str = ""
+    /// The `Accept-Language` header.
+    pub languages: str = ""
     /// Minutes east of UTC where the visitor is.
     pub tz: i64 = 0
     pub now: i64 = 0
@@ -84,6 +88,6 @@ pub struct Call {
 
 pub fn run(text: str) -> str {
     let call = std.json.decode<Call>(text) catch { std.json.Bad { .. } => { return std.json.encode(Action.problem(500u32, "", "The request was not understood.")) } }
-    if call.step == "schema" { return std.json.encode(Action { body: SCHEMA }) }
+    if call.step == "schema" { return std.json.encode(Action { body: SCHEMA, queries: added_columns() }) }
     std.json.encode(if call.step == "answer" { answer(call.ask, call.results) } else { handle(call.ask) })
 }

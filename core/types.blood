@@ -56,11 +56,21 @@ pub struct Stats {
     pub source: Vec<Count> = []
     pub campaign: Vec<Count> = []
     pub content: Vec<Count> = []
+    pub medium: Vec<Count> = []
+    /// Hosts, such as `www.linkedin.com`.
     pub referrer: Vec<Count> = []
+    /// Full addresses.
+    pub referrer_url: Vec<Count> = []
     pub country: Vec<Count> = []
+    /// `Saint Andrew, JM`.
+    pub r#region: Vec<Count> = []
+    /// `en-US`.
+    pub language: Vec<Count> = []
     pub device: Vec<Count> = []
     pub browser: Vec<Count> = []
+    pub browser_version: Vec<Count> = []
     pub system: Vec<Count> = []
+    pub system_version: Vec<Count> = []
 }
 
 @derive(std.Json, web.Wire, Eq, Show, Default)

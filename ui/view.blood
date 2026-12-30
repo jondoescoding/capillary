@@ -177,11 +177,17 @@ priv fn draw_stats(s: State, with_links: bool, mut v: web.View<Msg>) {
             if with_links { draw_list("Links", "links", data.links, ready, mut v) }
             draw_list("Campaigns", "campaign", data.campaign, ready, mut v)
             draw_list("Content", "content", data.content, ready, mut v)
+            draw_list("Mediums", "medium", data.medium, ready, mut v)
             draw_list("Referrers", "referrer", data.referrer, ready, mut v)
+            draw_list("Referrer pages", "referrer_url", data.referrer_url, ready, mut v)
             draw_list("Countries", "country", data.country, ready, mut v)
+            draw_list("Regions", "region", data.r#region, ready, mut v)
+            draw_list("Languages", "language", data.language, ready, mut v)
             draw_list("Devices", "device", data.device, ready, mut v)
             draw_list("Browsers", "browser", data.browser, ready, mut v)
+            draw_list("Browser versions", "browser_version", data.browser_version, ready, mut v)
             draw_list("Systems", "system", data.system, ready, mut v)
+            draw_list("System versions", "system_version", data.system_version, ready, mut v)
         }
     }
 }
@@ -241,7 +247,12 @@ pub fn share(n: u64, top: u64) -> u64 {
     if n == 0u64 || top == 0u64 { 0u64 } else { std.num.max(n * 100u64 / top, 1u64) }
 }
 
-priv fn row_name(id: str, name: str) -> str { if id == "country" { country_name(name) } else { name.clone() } }
+priv fn row_name(id: str, name: str) -> str {
+    if id == "country" { country_name(name) }
+    else if id == "language" { language_name(name) }
+    else if id == "referrer_url" { bare(name) }
+    else { name.clone() }
+}
 
 priv fn draw_row(id: str, c: core.Count, top: u64, mut v: web.View<Msg>) {
     v.li(class: "row") { v =>
@@ -501,11 +512,17 @@ priv fn draw_full(s: State, mut v: web.View<Msg>) {
         else if id == "links" { ("Links", d.links.clone()) }
         else if id == "campaign" { ("Campaigns", d.campaign.clone()) }
         else if id == "content" { ("Content", d.content.clone()) }
+        else if id == "medium" { ("Mediums", d.medium.clone()) }
         else if id == "referrer" { ("Referrers", d.referrer.clone()) }
+        else if id == "referrer_url" { ("Referrer pages", d.referrer_url.clone()) }
         else if id == "country" { ("Countries", d.country.clone()) }
+        else if id == "region" { ("Regions", d.r#region.clone()) }
+        else if id == "language" { ("Languages", d.language.clone()) }
         else if id == "device" { ("Devices", d.device.clone()) }
         else if id == "browser" { ("Browsers", d.browser.clone()) }
-        else { ("Systems", d.system.clone()) }
+        else if id == "browser_version" { ("Browser versions", d.browser_version.clone()) }
+        else if id == "system" { ("Systems", d.system.clone()) }
+        else { ("System versions", d.system_version.clone()) }
     let top = if items.len() > 0u64 { items[0u64].visits } else { 1u64 }
     draw_dialog(title, mut v) { v =>
         v.ul(class: "list full") { v => for i in 0..items.len() { draw_row(id, items[i], top, mut v) } }

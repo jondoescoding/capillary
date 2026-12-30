@@ -212,6 +212,23 @@ const tests = {
     await p.getByRole("button", { name: "Try again" }).click();
     await p.locator(".row").first().waitFor();
   },
+  async "names can be read to their end"() {
+    const cut = (p, list) => p.locator(list).evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
+    seed("normal");
+    const p = await page(390);
+    await visit(p, "/dashboard");
+    assert.deepEqual(await cut(p, ".lists .what"), []);
+    seed("worst");
+    for (const width of [320, 1280]) {
+      const q = await page(width);
+      await visit(q, "/dashboard");
+      await q.getByRole("button", { name: "All: Referrer pages" }).click();
+      await q.locator(".full .row").first().waitFor();
+      assert.deepEqual(await cut(q, ".full .what"), []);
+      assert.deepEqual(await wide(q), []);
+    }
+    seed("normal");
+  },
   async "worst data stays inside the page"() {
     seed("worst");
     const long = "w".repeat(64);

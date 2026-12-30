@@ -50,7 +50,11 @@ function call(message) {
 export class Store extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    ctx.storage.sql.exec(call({ step: "schema" }).body);
+    const sql = ctx.storage.sql;
+    const schema = call({ step: "schema" });
+    sql.exec(schema.body);
+    const have = new Set(sql.exec("SELECT name FROM pragma_table_info('clicks')").raw().toArray().flat());
+    for (const add of schema.queries) if (!have.has(add.args[0])) sql.exec(add.sql);
   }
 
   /** Runs all queries or none, and returns the first cell of each. */
@@ -168,6 +172,8 @@ async function describe(request, env, url, now) {
     agent,
     country: request.cf?.country ?? "",
     city: request.cf?.city ?? "",
+    region: request.cf?.region ?? "",
+    languages: h.get("accept-language") ?? "",
     tz: closed ? minutesEast(request.cf?.timezone, now) : 0,
     now,
     random: hex(crypto.getRandomValues(new Uint8Array(12))),

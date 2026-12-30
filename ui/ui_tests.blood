@@ -24,6 +24,12 @@ test "numbers people read" {
     assert country_name("JM") == "Jamaica" && country_name("US") == "United States" && country_name("T1") == "Unknown" && country_name("") == "Unknown"
 }
 
+test "names of languages" {
+    assert language_name("en-US") == "English, United States" && language_name("fr") == "French" && language_name("zh-hans-CN") == "Chinese, China"
+    assert language_name("fil") == "Filipino" && language_name("fi") == "Finnish" && language_name("es-419") == "Spanish"
+    assert language_name("qq") == "qq" && language_name("") == "" && language_name("f") == "f"
+}
+
 test "names of hours, days and weeks" {
     let d = core.Stats { start: 1799384400000, step: 3600000, tz: -300 }
     assert step_name(d, 0u64) == "8 Jan, 00:00" && step_name(d, 13u64) == "8 Jan, 13:00"

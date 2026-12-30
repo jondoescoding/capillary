@@ -72,6 +72,12 @@ priv fn open(a: Ask, slug: str) -> Action {
             device: v.device.clone(),
             browser: v.browser.clone(),
             system: v.system.clone(),
+            medium: core.lower(tag(form, "medium")),
+            referrer_url: clip(a.referrer, 500u64),
+            r#region: clip(a.r#region, 60u64),
+            language: core.language_of(a.languages),
+            browser_version: v.browser_version.clone(),
+            system_version: v.system_version.clone(),
         }
         for q in move save_click(slug, a.now, a.random, click) { queries.push(move q) }
     }

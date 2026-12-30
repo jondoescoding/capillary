@@ -16,6 +16,19 @@ CREATE TABLE IF NOT EXISTS clicks (
 ) WITHOUT ROWID;
 """
 
+/// Columns that came after the first version. The runtime adds the ones that a database does not have.
+const ADDED: [str; 6] = ["medium", "referrer_url", "region", "language", "browser_version", "system_version"]
+
+/// One query for each added column, with the column's name as its argument.
+pub fn added_columns() -> Vec<Query> {
+    let out: Vec<Query> = []
+    for i in 0..ADDED.len() {
+        let name = ADDED[i].clone()
+        out.push(Query { sql: "ALTER TABLE clicks ADD COLUMN $name TEXT NOT NULL DEFAULT ''", args: [name.clone()] })
+    }
+    out
+}
+
 const LINK_JSON: str = "json_object('slug',slug,'url',url,'note',note,'created',created,'expires',expires,'paused',json(iif(paused,'true','false')),'pass_tags',json(iif(pass_tags,'true','false')),'visits',visits)"
 
 const LIVE: str = "slug=?1 AND paused=0 AND (expires=0 OR expires>CAST(?2 AS INTEGER))"
@@ -47,15 +60,22 @@ pub struct Click {
     pub device: str
     pub browser: str
     pub system: str
+    pub medium: str
+    pub referrer_url: str
+    pub r#region: str
+    pub language: str
+    pub browser_version: str
+    pub system_version: str
 }
 
 /// Writes nothing when the link does not work at that moment.
 pub fn save_click(slug: str, now: i64, random: str, c: Click) -> Vec<Query> {
     let out: Vec<Query> = []
     out.push(Query {
-        sql: "INSERT OR IGNORE INTO clicks SELECT CAST(?2 AS INTEGER),?3,id,?4,CAST(?5 AS INTEGER),?6,?7,?8,?9,?10,?11,?12,?13,?14 FROM links WHERE $LIVE",
+        sql: "INSERT OR IGNORE INTO clicks(ts,n,link_id,visitor,bot,source,campaign,content,referrer,country,city,device,browser,system,medium,referrer_url,region,language,browser_version,system_version) SELECT CAST(?2 AS INTEGER),?3,id,?4,CAST(?5 AS INTEGER),?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20 FROM links WHERE $LIVE",
         args: [slug.clone(), "$now", random.clone(), c.visitor.clone(), flag(c.bot), c.source.clone(), c.campaign.clone(), c.content.clone(),
-            c.referrer.clone(), c.country.clone(), c.city.clone(), c.device.clone(), c.browser.clone(), c.system.clone()],
+            c.referrer.clone(), c.country.clone(), c.city.clone(), c.device.clone(), c.browser.clone(), c.system.clone(),
+            c.medium.clone(), c.referrer_url.clone(), c.r#region.clone(), c.language.clone(), c.browser_version.clone(), c.system_version.clone()],
     })
     if !c.bot { out.push(Query { sql: "UPDATE links SET visits=visits+1 WHERE $LIVE", args: [slug.clone(), "$now"] }) }
     out
@@ -107,8 +127,11 @@ pub fn span_of(range: str, now: i64, tz: i64) -> Option<Span> {
     .None
 }
 
-priv fn top(column: str) -> str {
-    "'$column',json((SELECT json_group_array(json_object('name',name,'visits',n)) FROM (SELECT $column name,COUNT(*) n FROM v WHERE $column<>'' GROUP BY 1 ORDER BY n DESC,name LIMIT 50)))"
+priv fn top(column: str) -> str { top_as(column, column) }
+
+/// The same with a longer name for each row, such as the browser before its version.
+priv fn top_as(column: str, name: str) -> str {
+    "'$column',json((SELECT json_group_array(json_object('name',name,'visits',n)) FROM (SELECT $name name,COUNT(*) n FROM v WHERE $column<>'' GROUP BY 1 ORDER BY n DESC,name LIMIT 50)))"
 }
 
 /// Everything the dashboard shows for one span, as one JSON text from one read of the visits.
@@ -125,12 +148,18 @@ pub fn stats(s: Span, now: i64, tz: i64, slug: str, bots: bool) -> Query {
         "'tz',CAST(?5 AS INTEGER)",
         "'series',json((SELECT json_group_array(n) FROM (SELECT COALESCE(c.n,0) n FROM steps LEFT JOIN (SELECT (ts-CAST(?1 AS INTEGER))/CAST(?2 AS INTEGER) i,COUNT(*) n FROM v GROUP BY 1) c ON c.i=steps.i ORDER BY steps.i)))",
         "'links',json((SELECT json_group_array(json_object('name',name,'visits',n)) FROM (SELECT links.slug name,COUNT(*) n FROM v JOIN links ON links.id=v.link_id GROUP BY 1 ORDER BY n DESC,name LIMIT 50)))",
-        top("source"), top("campaign"), top("content"), top("referrer"), top("country"), top("device"), top("browser"), top("system"),
+    ]
+    // Cloudflare's SQLite takes 32 arguments for one function, so the lists are a second object.
+    let lists: Vec<str> = [
+        top("source"), top("campaign"), top("content"), top("medium"), top("referrer"), top("referrer_url"), top("country"),
+        top_as("region", "region||', '||country"), top("language"), top("device"), top("browser"),
+        top_as("browser_version", "iif(browser='In-app browser',browser_version,browser||' '||browser_version)"),
+        top("system"), top_as("system_version", "system||' '||system_version"),
     ]
     let args: Vec<str> = ["${s.start}", "${s.step}", "${s.count}", "$now", "$tz"]
     if !slug.is_empty() { args.push(slug.clone()) }
     Query {
-        sql: "WITH RECURSIVE steps(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM steps WHERE i+1<CAST(?3 AS INTEGER)),v AS MATERIALIZED (SELECT * FROM clicks WHERE ts>=CAST(?1 AS INTEGER) AND ts<=CAST(?4 AS INTEGER)$people$only) SELECT json_object(${std.text.join(parts, ",")})",
+        sql: "WITH RECURSIVE steps(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM steps WHERE i+1<CAST(?3 AS INTEGER)),v AS MATERIALIZED (SELECT * FROM clicks WHERE ts>=CAST(?1 AS INTEGER) AND ts<=CAST(?4 AS INTEGER)$people$only) SELECT json_patch(json_object(${std.text.join(parts, ",")}),json_object(${std.text.join(lists, ",")}))",
         args: move args,
     }
 }

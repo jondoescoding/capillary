@@ -12,7 +12,7 @@ Short links with click counts, on your own domain. Written in [Blood](https://gi
 
 - **Links:** your own name or a random one, a note, a last day, pause and resume, search. A rename keeps the visits.
 - **Copy for LinkedIn, X, YouTube…:** each button copies the same link with its source on it, such as `go.example.com/artery?s=linkedin`, so you know which post sent the visit.
-- **Counts:** visits, visitors and change against the time before, by source, campaign, content, referrer, country, device, browser and system.
+- **Counts:** visits, visitors and change against the time before, by source, campaign, content, medium, referrer, country, region, language, device, browser and system, with versions.
 - **Bots kept apart:** link previews and crawlers are saved but hidden until you ask for them.
 - **QR codes** as SVG.
 - **An API** for everything the dashboard does.
@@ -76,7 +76,26 @@ A visit gets its source from the first of these that is there:
 3. the site it came from
 4. otherwise `direct`
 
-`utm_campaign` and `utm_content` are saved too. Turn on "Pass tags on to the page" to hand the tags to the page the link opens, for the analytics on that page.
+`utm_campaign`, `utm_content` and `utm_medium` are saved too. Turn on "Pass tags on to the page" to hand the tags to the page the link opens, for the analytics on that page.
+
+## What a visit saves
+
+| Saved | Example |
+| --- | --- |
+| Time and link | |
+| Visitor code, new every day | `3f9a…` |
+| Source, campaign, content, medium | `linkedin`, `january`, `jan-8`, `social` |
+| Referrer: host and full address, up to 500 characters | `https://blog.example/post?id=7` |
+| Country, region and city, from Cloudflare | `JM`, `Saint Andrew`, `Kingston` |
+| First language of the browser | `en-JM` |
+| Device, browser and system, with versions | `Phone`, `Safari 26.1`, `iOS 26.1` |
+
+The network address and the full browser description are not saved. City is saved but the dashboard does not show it.
+
+- **Referrer:** most sites send only their host, so the full address is often just `https://www.linkedin.com/`. When a site does send more, it can hold private words, such as a search.
+- **Versions:** browsers hide some of them. Windows 10 and 11 look the same, Chrome on Android usually hides the Android version, and Macs hide theirs. Capillary then saves nothing instead of a wrong number.
+
+A new version of Capillary adds missing columns to your database by itself. Older visits stay, with those fields empty.
 
 ## API
 

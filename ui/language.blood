@@ -1,0 +1,19 @@
+/// Language names for the codes that browsers send. Written from CLDR by Intl.DisplayNames.
+namespace ui
+
+const LANGUAGES: str = "aaAfar|abAbkhazian|aeAvestan|afAfrikaans|akAkan|amAmharic|anAragonese|arArabic|asAssamese|avAvaric|ayAymara|azAzerbaijani|baBashkir|beBelarusian|bgBulgarian|bhBhojpuri|biBislama|bmBambara|bnBangla|boTibetan|brBreton|bsBosnian|caCatalan|ceChechen|chChamorro|coCorsican|crCree|csCzech|cuChurch Slavic|cvChuvash|cyWelsh|daDanish|deGerman|dvDivehi|dzDzongkha|eeEwe|elGreek|enEnglish|eoEsperanto|esSpanish|etEstonian|euBasque|faPersian|ffFula|fiFinnish|fjFijian|foFaroese|frFrench|fyWestern Frisian|gaIrish|gdScottish Gaelic|glGalician|gnGuarani|guGujarati|gvManx|haHausa|heHebrew|hiHindi|hoHiri Motu|hrCroatian|htHaitian Creole|huHungarian|hyArmenian|hzHerero|iaInterlingua|idIndonesian|ieInterlingue|igIgbo|iiSichuan Yi|ikInupiaq|ioIdo|isIcelandic|itItalian|iuInuktitut|jaJapanese|jvJavanese|kaGeorgian|kgKongo|kiKikuyu|kjKuanyama|kkKazakh|klKalaallisut|kmKhmer|knKannada|koKorean|krKanuri|ksKashmiri|kuKurdish|kvKomi|kwCornish|kyKyrgyz|laLatin|lbLuxembourgish|lgGanda|liLimburgish|lnLingala|loLao|ltLithuanian|luLuba-Katanga|lvLatvian|mgMalagasy|mhMarshallese|miMāori|mkMacedonian|mlMalayalam|mnMongolian|mrMarathi|msMalay|mtMaltese|myBurmese|naNauru|nbNorwegian Bokmål|ndNorth Ndebele|neNepali|ngNdonga|nlDutch|nnNorwegian Nynorsk|noNorwegian|nrSouth Ndebele|nvNavajo|nyNyanja|ocOccitan|ojOjibwa|omOromo|orOdia|osOssetic|paPunjabi|piPali|plPolish|psPashto|ptPortuguese|quQuechua|rmRomansh|rnRundi|roRomanian|ruRussian|rwKinyarwanda|saSanskrit|scSardinian|sdSindhi|seNorthern Sami|sgSango|siSinhala|skSlovak|slSlovenian|smSamoan|snShona|soSomali|sqAlbanian|srSerbian|ssSwati|stSouthern Sotho|suSundanese|svSwedish|swSwahili|taTamil|teTelugu|tgTajik|thThai|tiTigrinya|tkTurkmen|tnTswana|toTongan|trTurkish|tsTsonga|ttTatar|twAkan|tyTahitian|ugUyghur|ukUkrainian|urUrdu|uzUzbek|veVenda|viVietnamese|voVolapük|waWalloon|woWolof|xhXhosa|yiYiddish|yoYoruba|zaZhuang|zhChinese|zuZulu|filFilipino|yueCantonese|hawHawaiian|chrCherokee|"
+
+/// `en-US` is `English, United States`. A code without a name stays as it is.
+pub fn language_name(code: str) -> str {
+    let parts = code.split("-")
+    let base = parts[0u64].clone()
+    let at = "|$LANGUAGES".find("|$base") ?? std.u64.MAX
+    if base.len() < 2u64 || at == std.u64.MAX { return code.clone() }
+    let start = at + base.len()
+    // Names start with a capital, so `fi` does not match `fil`.
+    if LANGUAGES.byte(start) < 'A' || LANGUAGES.byte(start) > 'Z' { return code.clone() }
+    let end = LANGUAGES.find_from("|", start) ?? LANGUAGES.len()
+    let name = LANGUAGES[start..end].clone()
+    let place = if parts.len() > 1u64 { country_name(parts[parts.len() - 1u64]) } else { "Unknown" }
+    if place == "Unknown" { name } else { "$name, $place" }
+}

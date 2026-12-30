@@ -37,6 +37,19 @@ test "a link opens and saves the visit in one go" {
     assert done.status == 302u32 && done.location == "https://github.com/jondoescoding/artery"
 }
 
+test "a visit keeps its medium, full referrer, region, language and versions" {
+    let a = ask("GET", "/artery?s=x&utm_medium=Social")
+    a.referrer = "https://blog.example/post?id=7"
+    a.r#region = "Saint Andrew"
+    a.languages = "en-JM,en;q=0.9"
+    let args = handle(a).queries[1u64].args.clone()
+    assert args.len() == 20u64 && args[8u64] == "blog.example"
+    assert args[14u64] == "social" && args[15u64] == "https://blog.example/post?id=7" && args[16u64] == "Saint Andrew"
+    assert args[17u64] == "en-JM" && args[18u64] == "140" && args[19u64] == "10 or 11"
+    for _i in 0..90 { a.referrer.push("/segment") }
+    assert handle(a).queries[1u64].args[15u64].len() == 500u64
+}
+
 test "bots and early loads are marked, and a HEAD request saves nothing" {
     let bot = ask("GET", "/artery")
     bot.agent = "LinkedInBot/1.0"
